@@ -4,8 +4,9 @@ import { z } from 'zod'
 import { academic, HttpError } from './config.mjs'
 import { allow, audit } from './auth.mjs'
 import { inList, pagination, requireBatch, requireRecord, scopeFor } from './access.mjs'
-import { Assignment, Attachment, Attempt, Exam, Question, Submission, Enrollment } from './models.mjs'
+import { Assignment, AssignmentWork, Attachment, Attempt, Exam, Question, Submission, Enrollment } from './models.mjs'
 import { id, note, fileUrl, visible } from './resources.mjs'
+import { pdf } from './operations.mjs'
 
 export const assessmentRoutes = Router()
 const students = allow('student')
@@ -18,12 +19,25 @@ const assignment = async req => {
   if (req.user.role !== 'student') mayTeach(req, result)
   return result
 }
-assessmentRoutes.get('/assignments/:id/submissions', async (req,res) => {
+const ownSubmission = (req, item) => ({ assignment: item._id, student: req.user._id, branch: req.branch })
+const batchSubmissions = async req => req.user.role === 'faculty' ? { batch: inList((await scopeFor(req)).batches) } : {}
+assessmentRoutes.get('/assignments/:id/submissions', allow(...academic,'student'), async (req,res) => {
   const item = await assignment(req)
-  const filter = { assignment: item._id, branch: req.branch, ...(req.user.role === 'student' ? { student: req.user._id } : {}) }
+  const filter = req.user.role === 'student' ? ownSubmission(req,item) : { assignment: item._id, branch: req.branch, ...await batchSubmissions(req) }
   const { page, limit, skip } = pagination(req.query)
   const [items,total] = await Promise.all([Submission.find(filter).sort({ updatedAt: -1 }).skip(skip).limit(limit).populate('student','name code').lean(), Submission.countDocuments(filter)])
-  res.json({ items,total,page,limit })
+  const started = req.user.role === 'student' && Boolean(await AssignmentWork.exists(filter))
+  res.json({ items,total,page,limit,started })
+})
+assessmentRoutes.put('/assignments/:id/work', students, async (req,res) => {
+  const item = await assignment(req)
+  const enrollment = await Enrollment.exists({
+    branch: req.branch, student: req.user._id, course: item.course, status: 'active', ...(item.batch ? { batch: item.batch } : {}),
+  })
+  if (!enrollment) throw new HttpError(403, 'An active enrollment is needed to start this assignment.')
+  const filter = ownSubmission(req,item)
+  await AssignmentWork.updateOne(filter, { $setOnInsert: filter }, { upsert: true, runValidators: true })
+  res.sendStatus(204)
 })
 assessmentRoutes.post('/assignments/:id/submissions', students, async (req,res) => {
   const item = await assignment(req)
@@ -43,12 +57,17 @@ assessmentRoutes.post('/assignments/:id/submissions', students, async (req,res) 
 })
 assessmentRoutes.patch('/assignments/:id/submissions/:submission', staff, async (req,res) => {
   const item = await assignment(req)
-  const input = z.strictObject({ marks: z.number().min(0).max(item.maximum), feedback: note(4000) }).parse(req.body)
-  const entry = await requireRecord(Submission, req, req.params.submission, { assignment: item._id })
-  entry.set({ ...input, status: 'graded' })
-  await entry.save()
-  await audit(req, 'submission.graded', entry._id)
-  res.json(entry)
+  const input = z.union([
+    z.strictObject({ review: z.literal(true) }),
+    z.strictObject({ marks: z.number().min(0).max(item.maximum), feedback: note(4000) }),
+  ]).parse(req.body)
+  const entry = await requireRecord(Submission, req, req.params.submission, { assignment: item._id, ...await batchSubmissions(req) })
+  if ('review' in input && entry.status !== 'submitted') throw new HttpError(409, 'Only a submitted assignment can enter review.')
+  const changes = 'review' in input ? { status: 'inReview' } : { ...input, status: 'graded' }
+  const updated = await Submission.findOneAndUpdate({ _id: entry._id, updatedAt: entry.updatedAt }, changes, { returnDocument: 'after', runValidators: true })
+  if (!updated) throw new HttpError(409, 'The submission changed. Reload before reviewing it.')
+  await audit(req, 'submission.' + updated.status, updated._id)
+  res.json(updated)
 })
 
 export function scoreAttempt(attempt) {
@@ -76,6 +95,20 @@ const submit = async attempt => {
   return await Attempt.findOneAndUpdate({ _id: attempt._id, status: 'inProgress', updatedAt: attempt.updatedAt }, updates, { returnDocument: 'after' }) || await Attempt.findById(attempt._id)
 }
 const examFor = async req => requireRecord(Exam, req, req.params.id, { $and: [await visible(req, 'exams')] })
+assessmentRoutes.get('/exams/:id/marksheet', students, async (req,res) => {
+  const exam = await examFor(req)
+  if (exam.status !== 'results') throw new HttpError(404, 'A published marksheet is unavailable.')
+  const attempt = await Attempt.findOne({ branch: req.branch, exam: exam._id, student: req.user._id, status: 'graded' }).lean()
+  if (!attempt) throw new HttpError(404, 'A published marksheet is unavailable.')
+  return pdf(res, 'marksheet.pdf', doc => {
+    doc.fontSize(13).fillColor('#226D44').text('PRAKSHAL IT ACADEMY')
+    doc.fontSize(24).fillColor('#17231B').text('Examination marksheet').moveDown()
+    doc.fontSize(14).text(exam.title).moveDown()
+    doc.fontSize(11).text(req.user.name + '  |  ' + req.user.code)
+    if (attempt.submitted) doc.text('Submitted ' + new Intl.DateTimeFormat('en-IN', { dateStyle: 'long', timeZone: 'Asia/Kolkata' }).format(attempt.submitted))
+    doc.moveDown().fontSize(18).text(`Score  ${attempt.score} / ${attempt.maximum}`)
+  })
+})
 const studentAttempt = (attempt, exam) => {
   const row = attempt.toObject({ flattenMaps: true })
   const results = row.status === 'graded' && exam.status === 'results'

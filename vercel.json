@@ -6,7 +6,7 @@
   "outputDirectory": "frontend/dist",
   "rewrites": [
     {"source":"/api/:path*","destination":"https://prakshal-eduhub-api.onrender.com/api/:path*"},
-    {"source":"/((?!api/|assets/).*)","destination":"/index.html"}
+    {"source":"/((?!api/|assets/|aurora/|prakshal-logo\\.png$|favicon\\.png$|education-hero\\.webp$).*)","destination":"/index.html"}
   ],
   "headers":[
     {"source":"/(.*)","headers":[{"key":"X-Content-Type-Options","value":"nosniff"},{"key":"Referrer-Policy","value":"strict-origin-when-cross-origin"},{"key":"X-Frame-Options","value":"DENY"}]}

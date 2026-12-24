@@ -203,7 +203,7 @@ operationRoutes.get('/portfolio',allow('student'),async (req,res) => res.json(aw
 operationRoutes.get('/placements/eligibility',allow('student'),async(req,res)=>{
   const filter={branch:req.branch,student:req.user._id}
   const [records,present,completed,settings]=await Promise.all([
-    M.Attendance.countDocuments({...filter,status:{$ne:'leave'}}),
+    M.Attendance.countDocuments({...filter,status:inList(['present','late','absent'])}),
     M.Attendance.countDocuments({...filter,status:{$in:['present','late']}}),
     M.Enrollment.countDocuments({...filter,status:'completed'}),
     M.Settings.findOne({branch:req.branch}).select('attendanceAlert').lean(),

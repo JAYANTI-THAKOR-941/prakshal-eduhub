@@ -9,6 +9,7 @@ import { origins, production, HttpError } from './config.mjs'
 import { authenticate, authRoutes } from './auth.mjs'
 import { accountRoutes, branchRoutes, resourceRoutes } from './resources.mjs'
 import { academicsRoutes } from './academics.mjs'
+import { attendanceRoutes } from './attendance.mjs'
 import { assessmentRoutes } from './assessment.mjs'
 import { dashboardRoutes } from './dashboard.mjs'
 import { operationRoutes, publicRoutes } from './operations.mjs'
@@ -51,13 +52,14 @@ export function createApp() {
   app.use('/api/files', fileRoutes)
   app.use('/api/achievements',achievementRoutes)
   app.use('/api/assistant',assistantRoutes)
-  app.use('/api', academicsRoutes, assessmentRoutes, operationRoutes)
+  app.use('/api', academicsRoutes, attendanceRoutes, assessmentRoutes, operationRoutes)
   app.use((req,res) => res.status(404).json({ error:'This endpoint does not exist.' }))
   app.use((err,req,res,next) => {
     if (res.headersSent) return next(err)
     if (err instanceof ZodError) return res.status(400).json({ error:'Check the submitted values.', issues:err.issues.map(issue=>({ field:issue.path.join('.'), message:issue.message })) })
     if (err.code === 11000) return res.status(409).json({ error:'A record with these unique details already exists.' })
     if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({error:'This file exceeds the upload size limit.'})
+    if (err.name === 'MulterError') return res.status(400).json({error:'The upload contains unexpected or oversized fields.'})
     if (err instanceof mongoose.Error.ValidationError || err instanceof mongoose.Error.CastError) return res.status(400).json({ error:'A field contains an invalid value.' })
     if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error:err instanceof HttpError ? err.message : 'The request could not be read.' })
     if (err instanceof HttpError) return res.status(err.status).json({ error:err.message })

@@ -4,6 +4,7 @@ import mongoose from 'mongoose'
 
 process.env.EDUHUB_DEMO='true'
 process.env.JWT_SECRET=randomBytes(48).toString('base64url')
+for (const key of ['SMTP_URL','MAIL_FROM','CLOUDINARY_API_KEY','OPENAI_API_KEY']) process.env[key]=''
 const mongo=await MongoMemoryReplSet.create({
   binary:{version:process.env.MONGOMS_VERSION||'8.0.12'},
   replSet:{count:1,storageEngine:'wiredTiger'},

@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { api,queryClient,shortDate,type Row } from './api'
 import { Badge,Button,Empty,Failure,PageTitle,Skeleton } from './ui'
 import { Topology } from './topology'
+import { CourseArt } from './course-art'
 
 const LabEditor=lazy(()=>import('./lab-editor').then(module=>({default:module.LabEditor})))
 const tracks=[{key:'programming',title:'Programming',icon:Code2,tone:'purple'},{key:'networking',title:'Networking',icon:Network,tone:'blue'},{key:'hardware',title:'Hardware',icon:Cpu,tone:'orange'},{key:'defense',title:'Cyber defense',icon:ShieldCheck,tone:'green'}] as const
@@ -46,7 +47,7 @@ export function Labs(){
     try{const result=await api<{score:number;explanation:string}>('/labs/attempt','POST',{kind,challenge:question.id,answer:answers[question.id]});setResults({...results,[question.id]:result});queryClient.invalidateQueries({queryKey:['lab-history']})}catch(error){toast.error((error as Error).message)}
   }
   return <><PageTitle title="Practical Labs" description="Practice programming, networking, hardware and defensive security."/>
-    <div className="lab-tracks">{tracks.map(({key,title,icon:Icon,tone})=><button key={key} className={kind===key?'panel track-active':'panel'} onClick={()=>setKind(key)}><span className={'feature-icon tone-'+tone}><Icon size={19}/></span><strong>{title}</strong></button>)}</div>
+    <div className="lab-tracks">{tracks.map(({key,title,icon:Icon,tone})=><button key={key} className={kind===key?'panel track-active':'panel'} aria-pressed={kind===key} onClick={()=>setKind(key)}><CourseArt subject={key==='defense'?'Cyber security':title}/><span className={'feature-icon tone-'+tone}><Icon size={19}/></span><strong>{title}</strong></button>)}</div>
     {kind==='programming'?<div className="dashboard-grid lab-grid"><section className="panel"><div className="panel-heading"><div><h2>Web practice editor</h2><p>Build a learning journal using semantic HTML and an interactive button.</p></div><Button size="small" variant="outline" onClick={save}><Save size={15}/> Save exercise</Button></div><div className="tabs editor-tabs">{(Object.keys(starter) as (keyof typeof starter)[]).map(key=><button className={key===language?'tab-active':''} key={key} onClick={()=>setLanguage(key)}>{key}</button>)}</div><Suspense fallback={<Skeleton rows={5}/>}><LabEditor language={language} value={code[language]} onChange={value=>setCode(current=>({...current,[language]:value}))}/></Suspense></section>
     <section className="panel"><div className="panel-heading"><div><h2>Browser preview</h2><p>HTML, CSS and JavaScript preview.</p></div><Button size="small" onClick={run}><Play size={15}/> Run preview</Button></div><iframe title="Sandboxed programming preview" className="lab-preview" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={preview}/>{checks&&<div className="mini-list" aria-label="Practice test results">{checks.map(check=><div key={check.label}><span><strong>{check.label}</strong></span><Badge tone={check.passed?'green':'amber'}>{check.passed?'Passed':'Needs work'}</Badge></div>)}</div>}</section></div>:<>
       <div className="dashboard-grid lab-grid"><section className="panel"><div className="panel-heading"><h2>Practice exercises</h2></div><div className="dialog-body">

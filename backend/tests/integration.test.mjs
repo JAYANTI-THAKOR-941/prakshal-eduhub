@@ -122,7 +122,17 @@ test('student and faculty onboarding emails use the saved credentials and report
   assert.ok(await M.User.exists({ email }))
 
   const csv = Buffer.from('name,email\nImport One,welcome-import-1@example.test\nImport Two,welcome-import-2@example.test\nImport Three,undeliverable-import@example.test\n')
-  const imported = await form(roles.counsellor, 'post', '/api/reports/students/import').attach('file', csv, 'students.csv').expect(200)
+  const preview = await form(roles.counsellor, 'post', '/api/reports/students/import').field('preview','true').attach('file', csv, 'students.csv').expect(200)
+  assert.equal(preview.body.ready, 3)
+  assert.equal(await M.User.countDocuments({email:'welcome-import-1@example.test'}), 0)
+  const quiet = Buffer.from('name,email\nQuiet Student,quiet-import@example.test\nDuplicate Student,quiet-import@example.test\n')
+  const quietResult = await form(roles.counsellor, 'post', '/api/reports/students/import').field('password', password).attach('file', quiet, 'students.csv').expect(200)
+  assert.equal(quietResult.body.imported, 1)
+  assert.match(quietResult.body.errors[0].error, /Duplicate/)
+  assert.deepEqual(quietResult.body.welcomeEmails, { enabled: false, sent: 0, unsentRows: [] })
+  assert.equal(messages.has('quiet-import@example.test'), false)
+  await form(roles.counsellor, 'post', '/api/reports/faculty/import').field('preview', 'true').attach('file', quiet, 'faculty.csv').expect(403)
+  const imported = await form(roles.branchAdmin, 'post', '/api/reports/students/import').field('sendWelcome','true').attach('file', csv, 'students.csv').expect(200)
   assert.equal(imported.body.imported, 3)
   assert.deepEqual(imported.body.welcomeEmails, { enabled: true, sent: 2, unsentRows: [4] })
   const importPasswords = ['welcome-import-1@example.test', 'welcome-import-2@example.test'].map(email =>
@@ -144,6 +154,35 @@ test('attendance marking and corrections preserve audits and reports',async()=>{
   await roles.faculty.get('/api/reports/attendance?format=pdf').expect(200).expect('Content-Type',/pdf/)
   await roles.faculty.get('/api/reports/attendance').expect(200).expect('Content-Type',/spreadsheetml/)
 })
+test('attendance register preserves blanks and separates holidays and conflicting imports', async () => {
+  const batch = await M.Batch.findOne({ code: 'MERN-A' })
+  const student = await M.User.findOne({ email: 'student@demo.eduhub.test' })
+  const holiday = '2025-08-10'
+  const classDay = '2025-08-11'
+  const base = '/api/attendance/register/' + batch._id
+  await form(roles.faculty, 'put', base + '/day').send({ day: holiday, status: 'holiday', note: 'Campus closed' }).expect(204)
+  await form(roles.faculty, 'put', '/api/attendance/roster/' + batch._id).send({
+    day: holiday, rows: [{ student: String(student._id), status: 'absent' }],
+  }).expect(409)
+  const path = '/api/attendance/import/' + batch._id
+  const csv = Buffer.from(`code,day,status,note\n${student.code},${holiday},absent,\n${student.code},${classDay},late,Valid mark\n${student.code},${classDay},present,duplicate\n${student.code},2025-08-12,,blank\n`)
+  const preview = (await form(roles.faculty, 'post', path).field('preview','true').attach('file', csv, 'attendance.csv').expect(200)).body
+  assert.equal(preview.ready, 1)
+  assert.equal(await M.Attendance.countDocuments({ batch: batch._id, day: classDay }), 0)
+  const result = (await form(roles.faculty, 'post', path).field('preview','false').attach('file', csv, 'attendance.csv').expect(200)).body
+  assert.equal(result.imported, 1)
+  const register = (await roles.student.get(base + '?from=' + holiday + '&to=2025-08-12').expect(200)).body
+  assert.deepEqual(register.students.map(row => row._id), [String(student._id)])
+  assert.equal(register.days[0].status, 'holiday')
+  assert.equal(register.days[0].sunday, true)
+  assert.equal(register.marks.length, 1)
+  assert.equal(register.marks[0].status, 'late')
+  await form(roles.faculty, 'put', base + '/day').send({ day: classDay, status: 'cancelled' }).expect(409)
+  const history = (await roles.faculty.get('/api/attendance/history/' + batch._id + '?day=' + classDay).expect(200)).body
+  assert.equal(history.items[0].detail.source, 'import')
+  await roles.student.get('/api/attendance/history/' + batch._id + '?day=' + classDay).expect(403)
+  await roles.student.get('/api/attendance?from=2025-08-12&to=2025-08-11').expect(400)
+})
 test('LMS progress, assignment submission and faculty feedback persist',async()=>{
   const course=await M.Course.findOne({code:'MERN'})
   const lesson=await M.Curriculum.findOne({course:course._id,type:'Lesson'})
@@ -152,10 +191,27 @@ test('LMS progress, assignment submission and faculty feedback persist',async()=
   assert.equal(progress[0].bookmarked,true)
   const assignment=await M.Assignment.findOne({title:'Build a responsive portfolio'})
   const path='/api/assignments/'+assignment._id+'/submissions'
+  await roles.accountant.get(path).expect(403)
+  await form(roles.student,'put','/api/assignments/'+assignment._id+'/work').send({}).expect(204)
+  const board=(await roles.student.get('/api/records/assignments').expect(200)).body
+  assert.equal(board.items.find(row=>row._id===String(assignment._id)).workStatus,'inProgress')
   const submitted=(await form(roles.student,'post',path).send({body:'Portfolio reflection.'}).expect(201)).body
+  await form(roles.faculty,'patch',path+'/'+submitted._id).send({review:true}).expect(200)
+  assert.equal((await roles.student.get(path).expect(200)).body.items[0].status,'inReview')
   await form(roles.faculty,'patch',path+'/'+submitted._id).send({marks:91,feedback:'Good structure.'}).expect(200)
   const result=(await roles.student.get(path).expect(200)).body
   assert.equal(result.items[0].marks,91)
+})
+test('curriculum subjects and revisions preserve the existing learning hierarchy',async()=>{
+  const course=await M.Course.findOne({code:'MERN'})
+  const item={course:String(course._id),parent:null,type:'Subject',title:'Frontend systems',order:60,minutes:0,body:'Original notes',status:'published'}
+  const subject=(await form(roles.faculty,'post','/api/records/curriculum').send(item).expect(201)).body
+  const module=(await form(roles.faculty,'post','/api/records/curriculum').send({...item,parent:subject._id,type:'Module',title:'Semantics'}).expect(201)).body
+  await form(roles.faculty,'patch','/api/records/curriculum/'+module._id).send({body:'Revised notes'}).expect(200)
+  const path='/api/records/curriculum/'+module._id+'/history'
+  assert.equal((await roles.faculty.get(path).expect(200)).body.items[0].previous.body,'Original notes')
+  await roles.student.get(path).expect(403)
+  assert.equal((await roles.student.get('/api/records/curriculum/'+module._id).expect(200)).body.body,'Revised notes')
 })
 test('exam questions and correct answers stay private until authorized publication',async()=>{
   const exam=await M.Exam.findOne({title:'Frontend Foundations Quiz'})
@@ -172,6 +228,7 @@ test('exam questions and correct answers stay private until authorized publicati
   const hidden=(await roles.student.get(path+'/attempt').expect(200)).body
   assert.equal(hidden.questions,undefined)
   assert.equal(hidden.score,undefined)
+  await roles.student.get(path+'/marksheet').expect(404)
   await form(roles.faculty,'post',path+'/publish-results').send({}).expect(409)
   const list=(await roles.faculty.get(path+'/results').expect(200)).body
   await form(roles.faculty,'patch',path+'/results/'+list.items[0]._id).send({[manual._id]:2}).expect(200)
@@ -180,6 +237,27 @@ test('exam questions and correct answers stay private until authorized publicati
   const published=(await roles.student.get(path+'/attempt').expect(200)).body
   assert.equal(published.score,4)
   assert.deepEqual(published.questions.find(q=>q._id===objective._id).answer,['main'])
+  await roles.student.get(path+'/marksheet').expect(200).expect('Content-Type',/pdf/)
+  await roles.accountant.get(path+'/marksheet').expect(403)
+})
+test('batch capacity is enforced during concurrent single and bulk enrollment',async()=>{
+  const original=await M.Batch.findOne({code:'MERN-A'})
+  const batch=(await form(roles.branchAdmin,'post','/api/records/batches').send({
+    title:'Capacity test',code:'CAP-1',course:String(original.course),faculty:String(original.faculty),
+    start:new Date().toISOString(),end:new Date(Date.now()+86400000).toISOString(),timing:'',classroom:'',capacity:1,status:'active',
+  }).expect(201)).body
+  const password=await bcrypt.hash(randomBytes(18).toString('base64url'),4)
+  const people=await M.User.create([0,1].map(index=>({
+    branch:original.branch,role:'student',name:'Capacity Student '+index,email:`capacity-${index}@example.test`,code:'CAP-STU-'+index,password,
+  })))
+  const results=await Promise.all([
+    form(roles.counsellor,'post','/api/records/batches/'+batch._id+'/enroll').send({students:[String(people[0]._id)]}),
+    form(roles.counsellor,'post','/api/records/enrollments').send({student:String(people[1]._id),batch:batch._id,course:String(original.course),status:'active'}),
+  ])
+  assert.equal(results.filter(result=>result.status===409).length,1)
+  assert.equal(results.filter(result=>[200,201].includes(result.status)).length,1)
+  assert.equal(await M.Enrollment.countDocuments({batch:batch._id,status:'active'}),1)
+  await form(roles.branchAdmin,'patch','/api/records/batches/'+batch._id).send({capacity:null}).expect(200)
 })
 test('payments are scoped and concurrent recording cannot exceed the balance',async()=>{
   const student=await M.User.findOne({email:'student@demo.eduhub.test'})

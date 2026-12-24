@@ -1,7 +1,9 @@
-import '@fontsource-variable/inter'
-import '@fontsource-variable/manrope'
+import '@fontsource-variable/dm-sans/wght.css'
+import '@fontsource-variable/bricolage-grotesque/wght.css'
+import '@fontsource-variable/jetbrains-mono/wght.css'
 import './styles.css'
 import './pages.css'
+import './aurora.css'
 import { createRoot } from 'react-dom/client'
 import { Component,Suspense,lazy,useEffect,useState,type FormEvent,type ReactNode } from 'react'
 import { BrowserRouter,Link,Navigate,Route,Routes,useLocation,useSearchParams } from 'react-router-dom'
@@ -53,7 +55,7 @@ function Login({mode,config,onLogin}:{mode:AuthPage;config?:Config;onLogin:(user
   }
   const titles={login:'Welcome to EduHub',register:'Create your account',forgot:'Recover your account',reset:'Set a new password'}
   return <div className="login-shell">
-    <div className="login-visual"><div><span className="brand-glyph"><GraduationCap size={32}/></span><h2>Learn. Practice. Achieve.</h2><p>Your learning and institute workspace at Prakshal IT Academy, Gandhinagar.</p></div></div>
+    <div className="login-visual"><div><h2>Prakshal IT Academy</h2><p>Gandhinagar campus</p></div></div>
     <main className="login-main"><div className="login-card">
       <img className="official-logo" src={import.meta.env.VITE_BRAND_LOGO||'/prakshal-logo.png'} alt="Prakshal IT Academy"/>
       <h1>{titles[mode]}</h1><p>{mode==='login'?'Sign in to access your campus workspace.':mode==='register'?'Register as a student. Your branch will confirm your course enrollment.':mode==='forgot'?'Enter the email address on your account.':'Choose a password for your EduHub account.'}</p>

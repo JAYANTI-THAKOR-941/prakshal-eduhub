@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api,isoToday,nameOf,readable,type Page,type Row } from './api'
 import { Button,Busy,Failure } from './ui'
-export type Field={key:string;label:string;type?:'text'|'textarea'|'number'|'date'|'datetime'|'password'|'email'|'check'|'select'|'ref'|'multi'|'lines'|'url'|'attachment';required?:boolean;choices?:string[];ref?:string;initial?:any;hint?:string;optionalEdit?:boolean}
+export type Field={key:string;label:string;type?:'text'|'textarea'|'number'|'date'|'datetime'|'password'|'email'|'check'|'select'|'ref'|'multi'|'lines'|'url'|'attachment';required?:boolean;choices?:string[];ref?:string;initial?:any;hint?:string;optionalEdit?:boolean;clearable?:boolean;min?:number;max?:number}
 export const f=(key:string,label:string,type:Field['type']='text',props:Partial<Field>={}):Field=>({key,label,type,...props})
 export const pick=(key:string,label:string,choices:string[],initial=choices[0])=>f(key,label,'select',{choices,initial})
 export const ref=(key:string,label:string,path:string,required=true)=>f(key,label,'ref',{ref:path,required})
@@ -54,7 +54,7 @@ function FieldInput({field,value,set,values,editing}:{field:Field;value:any;set:
   }else if(field.type==='textarea'||field.type==='lines'){
     control=<textarea {...props} rows={field.type==='lines'?4:5} value={value} onChange={event=>set(event.target.value)}/>
   }else{
-    control=<input {...props} type={field.type==='datetime'?'datetime-local':field.type||'text'} value={value} min={field.type==='number'?0:undefined} step={field.type==='number'?'any':undefined} minLength={field.type==='password'?12:undefined} autoComplete={field.type==='password'?'new-password':undefined} onChange={event=>set(event.target.value)}/>
+    control=<input {...props} type={field.type==='datetime'?'datetime-local':field.type||'text'} value={value} min={field.type==='number'?field.min??0:undefined} max={field.max} step={field.type==='number'?(field.clearable?1:'any'):undefined} minLength={field.type==='password'?12:undefined} autoComplete={field.type==='password'?'new-password':undefined} onChange={event=>set(event.target.value)}/>
   }
   return <label className={field.type==='textarea'||field.type==='lines'?'form-field form-wide':'form-field'} htmlFor={props.id}><span>{field.label}</span>{control}{field.hint&&<small>{field.hint}</small>}{options.error&&<small className="text-danger">Options could not load.</small>}</label>
 }
@@ -71,7 +71,7 @@ export function DataForm({fields,row,onSubmit,onCancel,label='Save changes',chil
         const value=values[field.key]
         if(value===''&&(field.optionalEdit||field.type==='password'||field.type==='date'||field.type==='datetime')&&!field.required)continue
         if(field.type==='password'&&value===''&&row)continue
-        payload[field.key]=field.type==='ref'?value||null:field.type==='number'?Number(value):field.type==='lines'?String(value).split('\n').map(line=>line.trim()).filter(Boolean):field.type==='datetime'&&value?new Date(value).toISOString():value
+        payload[field.key]=field.type==='ref'?value||null:field.type==='number'?(field.clearable&&value===''?null:Number(value)):field.type==='lines'?String(value).split('\n').map(line=>line.trim()).filter(Boolean):field.type==='datetime'&&value?new Date(value).toISOString():value
       }
       await onSubmit(payload)
     }catch(err){setError(err)}finally{setBusy(false)}

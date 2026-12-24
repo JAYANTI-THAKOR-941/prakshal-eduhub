@@ -17,13 +17,18 @@ export const day = z.iso.date()
 export const url = z.url({ protocol: /^https?$/ }).max(2048).optional().or(z.literal(''))
 export const fileUrl = url.or(z.string().regex(/^\/api\/files\/[a-f\d]{24}$/i))
 const published = z.enum(['draft','published','archived'])
-const curriculumTypes = ['Module','Chapter','Topic','Lesson','Practical','Assignment','Quiz']
+const curriculumParents = {
+  Subject: [null], Module: [null,'Subject'], Chapter: ['Module'], Topic: ['Chapter'], Lesson: ['Topic'],
+  Practical: ['Topic','Lesson'], Assessment: ['Practical','Topic','Chapter'],
+  Assignment: ['Practical','Topic','Chapter'], Quiz: ['Assignment','Chapter','Topic','Assessment'],
+}
+const curriculumTypes = Object.keys(curriculumParents)
 const everyone = [...roles]
 const r = (model, fields, searches, write, read = write, refs = {}, populate = []) => ({ model, schema: z.strictObject(fields), searches, write, read, refs, populate })
 const records = {
   courses: r(M.Course, { title: text(), code: text(28), category: note(100), description: note(), hours: int(10000, 1), fee: amount, status: published }, ['title','code','category'], admins, everyone),
   curriculum: r(M.Curriculum, { course: id, parent: id.nullish(), type: z.enum(curriculumTypes), title: text(), order: int(100000), minutes: int(6000), body: note(80000), videoUrl: url, materialUrl: fileUrl, status: published }, ['title','body'], academic, [...academic,'student'], { course: M.Course, parent: M.Curriculum }),
-  batches: r(M.Batch, { title: text(), code: text(40), course: id, faculty: id, start: date, end: date, timing: note(100), classroom: note(100), status: z.enum(['active','upcoming','completed','archived']) }, ['title','code','classroom'], admins, everyone, { course: M.Course, faculty: [M.User,'faculty'] }, ['course','faculty']),
+  batches: r(M.Batch, { title: text(), code: text(40), course: id, faculty: id, start: date, end: date, timing: note(100), classroom: note(100), capacity: int(1000,1).nullable().optional(), status: z.enum(['active','upcoming','completed','archived']) }, ['title','code','classroom'], admins, everyone, { course: M.Course, faculty: [M.User,'faculty'] }, ['course','faculty']),
   enrollments: r(M.Enrollment, { student: id, batch: id, course: id, date: date.optional(), status: z.enum(['active','completed','withdrawn']) }, [], admissions, everyone, { student: [M.User,'student'], batch: M.Batch, course: M.Course }, ['student','course','batch']),
   lectures: r(M.Lecture, { batch: id, day, chapter: note(150), title: text(), practical: note(200), minutes: int(720,1), notes: note(), nextTopic: note(150) }, ['title','chapter','practical'], academic, [...academic,'student'], { batch: M.Batch }, ['course','batch','faculty']),
   timetable: r(M.Schedule, { batch:id,title:text(),starts:date,closes:date,classroom:note(100) }, ['title','classroom'], academic,[...academic,'student'],{batch:M.Batch},['course','batch','faculty']),
@@ -123,9 +128,11 @@ const validate = async (req, name, config, value, current) => {
     if (current && String(current.course) !== String(next.course)) throw new HttpError(409, 'Create a new batch to change its course.')
   }
   if (name === 'curriculum') {
-    const position = curriculumTypes.indexOf(next.type)
-    if ((position === 0 && refs.parent) || (position > 0 && (!refs.parent || refs.parent.type !== curriculumTypes[position - 1] || String(refs.parent.course) !== String(next.course)))) throw new HttpError(400, 'Select the preceding curriculum level as the parent.')
     if (current && (String(current.course) !== String(next.course) || next.type !== current.type)) throw new HttpError(409, 'Course and level cannot be changed after creation.')
+    const fittingParent = curriculumParents[next.type].includes(refs.parent?.type ?? null)
+    if (!fittingParent || (refs.parent && String(refs.parent.course) !== String(next.course))) {
+      throw new HttpError(400, 'Choose a compatible parent from the same course.')
+    }
   }
   if (name === 'fees' && next.discount >= next.amount) throw new HttpError(400, 'A discount must be smaller than the fee amount.')
   if (name === 'fees' && current && ['amount','discount','student','course'].some(key => key in value && String(current[key]) !== String(value[key]))) throw new HttpError(409, 'Financial amounts and ownership are fixed after creating a fee.')
@@ -158,6 +165,53 @@ const validate = async (req, name, config, value, current) => {
 }
 
 export const resourceRoutes = Router()
+async function lockEnrollmentBatch(req, batch, session) {
+  const row = await M.Batch.findOneAndUpdate({ _id: batch, branch: req.branch }, { $inc: { enrollmentRevision: 1 } },
+    { session, timestamps: false })
+  if (!row) throw new HttpError(404, 'Batch not found.')
+  return row
+}
+async function checkCapacity(req, batch, session, reserve = 0, excluding) {
+  if (!batch.capacity) return
+  const enrolled = await M.Enrollment.countDocuments({ branch: req.branch, batch: batch._id, status: 'active',
+    ...(excluding ? { _id: { $ne: excluding } } : {}) }).session(session)
+  if (enrolled + reserve > batch.capacity) throw new HttpError(409, 'This change exceeds the number of available batch seats.')
+}
+resourceRoutes.post('/batches/:id/enroll', allow(...admissions), async (req, res) => {
+  const batch = await requireRecord(M.Batch, req, req.params.id)
+  const students = z.strictObject({ students: z.array(id).min(1).max(100) }).parse(req.body).students
+  if (new Set(students).size !== students.length) throw new HttpError(400, 'Select each student once.')
+  const added = await M.Enrollment.db.transaction(async session => {
+    const current = await lockEnrollmentBatch(req, batch._id, session)
+    const valid = await M.User.countDocuments({ branch: req.branch, role: 'student', active: true, _id: inList(students) }).session(session)
+    if (valid !== students.length) throw new HttpError(400, 'Select active students from this branch.')
+    const existing = await M.Enrollment.find({ branch: req.branch, course: current.course, student: inList(students) }).session(session).lean()
+    if (existing.some(row => String(row.batch) !== String(current._id) || row.status !== 'active')) {
+      throw new HttpError(409, 'Use the enrollment record to transfer or reactivate existing enrollment.')
+    }
+    const enrolled = new Set(existing.map(row => String(row.student)))
+    const additions = students.filter(student => !enrolled.has(student))
+    await checkCapacity(req, current, session, additions.length)
+    if (!additions.length) return 0
+    await M.Enrollment.insertMany(additions.map(student => ({
+      branch: req.branch, course: current.course, batch: current._id, student, status: 'active',
+    })), { session })
+    await M.AuditLog.create([{ branch: req.branch, actor: req.user._id, action: 'enrollments.bulk-created',
+      target: String(current._id), detail: { count: additions.length } }], { session })
+    return additions.length
+  })
+  res.json({ added })
+})
+resourceRoutes.get('/curriculum/:id/history', allow(...academic), async (req, res) => {
+  const item = await requireRecord(M.Curriculum, req, req.params.id, { $and: [await visible(req,'curriculum')] })
+  const { page, limit, skip } = pagination(req.query)
+  const filter = { branch: req.branch, item: item._id }
+  const [items, total] = await Promise.all([
+    M.CurriculumRevision.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).populate('editor','name').lean(),
+    M.CurriculumRevision.countDocuments(filter),
+  ])
+  res.json({ items, total, page, limit })
+})
 resourceRoutes.get('/:resource', async (req, res) => {
   const config = records[req.params.resource]
   if (!config) throw new HttpError(404, 'Page not found.')
@@ -169,9 +223,61 @@ resourceRoutes.get('/:resource', async (req, res) => {
   if (req.query.batch && config.model.schema.path('batch') && M.objectId(req.query.batch)) (filter.$and ||= []).push({ batch: req.query.batch })
   if (req.query.student && config.model.schema.path('student') && M.objectId(req.query.student)) (filter.$and ||= []).push({ student: req.query.student })
   if (req.query.faculty && config.model.schema.path('faculty') && M.objectId(req.query.faculty)) (filter.$and ||= []).push({ faculty: req.query.faculty })
+  if (req.params.resource === 'courses' && typeof req.query.category === 'string') filter.category = req.query.category.slice(0,100)
   const { page, limit, skip } = pagination(req.query)
-  const sort = req.params.resource === 'curriculum' ? { order: 1, createdAt: 1 } : { createdAt: -1 }
+  const sortFields = { courses: 'title', batches: 'start', lectures: 'day', timetable: 'starts', assignments: 'due', exams: 'starts', fees: 'due', certificates: 'issued' }
+  const field = sortFields[req.params.resource]
+  if (field && field !== 'title' && (req.query.from || req.query.to)) {
+    const { from, to } = z.object({ from: day, to: day }).parse(req.query)
+    if (from >= to) throw new HttpError(400, 'Select a valid date range.')
+    const low = field === 'day' ? from : new Date(from + 'T00:00:00+05:30')
+    const upper = field === 'day' ? to : new Date(to + 'T00:00:00+05:30')
+    if (req.params.resource === 'timetable') (filter.$and ||= []).push({ starts: { $lt: upper }, closes: { $gt: low } })
+    else filter[field] = { $gte: low, $lt: upper }
+  }
+  const sort = req.params.resource === 'curriculum' ? { order: 1, createdAt: 1 }
+    : field && ['asc','desc'].includes(req.query.sort) ? { [field]: req.query.sort === 'asc' ? 1 : -1, _id: 1 } : { createdAt: -1, _id: -1 }
   const [items, total] = await Promise.all([populate(config.model.find(filter).sort(sort).limit(limit).skip(skip), config).lean(), config.model.countDocuments(filter)])
+  if (req.params.resource === 'batches' && req.user.role !== 'student' && items.length) {
+    const cast = M.Enrollment.find({ branch: req.branch, batch: inList(items.map(row => row._id)), status: 'active' })
+    cast.cast()
+    const grouped = await M.Enrollment.aggregate([{ $match: cast.getFilter() }, { $group: { _id: '$batch', count: { $sum: 1 } } }])
+    const totals = new Map(grouped.map(row => [String(row._id),row.count]))
+    for (const row of items) row.enrolled = totals.get(String(row._id)) || 0
+  }
+  if (req.params.resource === 'internships' && req.user.role === 'student' && items.length) {
+    const cast = M.InternshipLog.find({ branch: req.branch, student: req.user._id, internship: inList(items.map(row => row._id)), status: 'approved' })
+    cast.cast()
+    const grouped = await M.InternshipLog.aggregate([{ $match: cast.getFilter() }, { $group: { _id: '$internship', hours: { $sum: '$hours' } } }])
+    const hours = new Map(grouped.map(row => [String(row._id),row.hours]))
+    for (const row of items) row.approvedHours = hours.get(String(row._id)) || 0
+  }
+  if (req.params.resource === 'assignments' && items.length) {
+    const submissionFilter = { branch: req.branch, assignment: inList(items.map(row => row._id)) }
+    if (req.user.role === 'student') {
+      const own = { ...submissionFilter, student: req.user._id }
+      const [submissions, drafts] = await Promise.all([
+        M.Submission.find(own).select('assignment status').lean(),
+        M.AssignmentWork.distinct('assignment', own),
+      ])
+      const status = new Map(submissions.map(row => [String(row.assignment),row.status]))
+      const started = new Set(drafts.map(String))
+      for (const row of items) row.workStatus = status.get(String(row._id)) || (started.has(String(row._id)) ? 'inProgress' : 'todo')
+    } else {
+      if (req.user.role === 'faculty') {
+        submissionFilter.batch = inList((await scopeFor(req)).batches)
+        submissionFilter.assignment = inList(items.filter(row => String(row.faculty?._id) === String(req.user._id)).map(row => row._id))
+      }
+      const summaries = await M.Submission.find(submissionFilter).select('assignment status').lean()
+      const grouped = Map.groupBy(summaries, row => String(row.assignment))
+      for (const row of items) {
+        const status = grouped.get(String(row._id)) || []
+        row.awaitingReview = status.filter(mark => mark.status !== 'graded').length
+        row.workStatus = row.status === 'draft' ? 'todo' : row.status === 'archived' ? 'graded'
+          : status.some(mark => mark.status === 'inReview') ? 'inReview' : status.some(mark => mark.status === 'submitted') ? 'submitted' : 'inProgress'
+      }
+    }
+  }
   res.json({ items: items.map(row => output(req, req.params.resource, row)), page, total, limit })
 })
 resourceRoutes.get('/:resource/:id', async (req, res) => {
@@ -186,7 +292,12 @@ resourceRoutes.post('/:resource', async (req, res) => {
   const name = req.params.resource
   const config = records[name]
   if (!config?.write.includes(req.user.role)) throw new HttpError(403, 'You cannot create this record.')
-  const row = await config.model.create({ ...await validate(req, name, config, config.schema.parse(req.body)), branch: req.branch })
+  const values = { ...await validate(req, name, config, config.schema.parse(req.body)), branch: req.branch }
+  const row = name === 'enrollments' && values.status === 'active' ? await M.Enrollment.db.transaction(async session => {
+    const batch = await lockEnrollmentBatch(req, values.batch, session)
+    await checkCapacity(req, batch, session, 1)
+    return (await M.Enrollment.create([values], { session }))[0]
+  }) : await config.model.create(values)
   await audit(req, name + '.created', row._id)
   if(name==='announcements'){
     const io=req.app.locals.io
@@ -202,7 +313,40 @@ resourceRoutes.patch('/:resource/:id', async (req, res) => {
   if (!M.objectId(req.params.id)) throw new HttpError(400, 'Invalid record ID.')
   const row = await config.model.findOne({ $and: [await visible(req, name), { _id: req.params.id }] })
   if (!row) throw new HttpError(404, 'Record not found.')
-  row.set(await validate(req, name, config, config.schema.partial().parse(req.body), row))
+  const input = config.schema.partial().parse(req.body)
+  const values = await validate(req, name, config, input, row)
+  if (name === 'curriculum') {
+    const updated = await M.Curriculum.db.transaction(async session => {
+      const current = await M.Curriculum.findOne({ _id: row._id, branch: req.branch }).session(session)
+      if (!current || +current.updatedAt !== +row.updatedAt) throw new HttpError(409, 'The lesson changed. Reopen it before saving.')
+      const previous = current.toObject()
+      current.set(values)
+      if (!current.isModified()) return current
+      await current.save({ session })
+      await M.CurriculumRevision.create([{ branch: req.branch, item: current._id, editor: req.user._id, previous }], { session })
+      await M.AuditLog.create([{ branch: req.branch, actor: req.user._id, action: 'curriculum.updated', target: String(current._id) }], { session })
+      return current
+    })
+    return res.json(updated)
+  }
+  if (name === 'enrollments' || (name === 'batches' && Object.hasOwn(values,'capacity'))) {
+    const updated = await config.model.db.transaction(async session => {
+      const current = await config.model.findOne({ _id: row._id, branch: req.branch }).session(session)
+      if (!current || +current.updatedAt !== +row.updatedAt) throw new HttpError(409, 'The record changed. Reopen it before saving.')
+      const batch = await lockEnrollmentBatch(req, name === 'batches' ? row._id : (values.batch || current.batch), session)
+      if (name === 'batches') {
+        batch.set(values)
+        await checkCapacity(req, batch, session)
+        return batch.save({ session })
+      }
+      current.set(values)
+      if (current.status === 'active') await checkCapacity(req, batch, session, 1, current._id)
+      return current.save({ session })
+    })
+    await audit(req, name + '.updated', updated._id)
+    return res.json(updated)
+  }
+  row.set(values)
   await row.save()
   await audit(req, name + '.updated', row._id)
   res.json(row)
@@ -230,9 +374,30 @@ accountRoutes.get('/:kind', async (req, res) => {
   const filter = await accountFilter(req, kind)
   if (typeof req.query.search === 'string' && req.query.search) filter.$or = ['name','code','email'].filter(key => req.user.role !== 'faculty' || key !== 'email').map(key => ({ [key]: { $regex: escapeRegex(req.query.search.slice(0,100)), $options: 'i' } }))
   if (req.query.active === 'true') filter.active = true
+  if (req.query.active === 'false') filter.active = false
+  if (kind === 'students') {
+    const enrollment = { branch: req.branch }
+    if (req.user.role === 'faculty') enrollment.batch = inList((await scopeFor(req)).batches)
+    const dimensions = ['course','batch'].filter(key => M.objectId(req.query[key]))
+    for (const key of dimensions) (enrollment.$and ||= []).push({ [key]: req.query[key] })
+    if (['active','completed','withdrawn'].includes(req.query.enrollment)) enrollment.status = req.query.enrollment
+    if (dimensions.length || enrollment.status) (filter.$and ||= []).push({ _id: inList(await M.Enrollment.distinct('student', enrollment)) })
+  }
   const { page, limit, skip } = pagination(req.query)
-  const [items, total] = await Promise.all([M.User.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(), M.User.countDocuments(filter)])
-  res.json({ items: items.map(user => personView(req, user)), total, page, limit })
+  const sort = ['asc','desc'].includes(req.query.sort) ? { name: req.query.sort === 'asc' ? 1 : -1, _id: 1 } : { createdAt: -1, _id: -1 }
+  const [items, total] = await Promise.all([M.User.find(filter).sort(sort).skip(skip).limit(limit).lean(), M.User.countDocuments(filter)])
+  const directory = items.map(user => personView(req, user))
+  if (kind === 'faculty' && directory.length) {
+    const assigned = await M.Batch.find({ branch: req.branch, faculty: inList(items.map(row => row._id)), status: { $in: ['active', 'upcoming'] } })
+      .select('faculty course timing').populate('course','title').lean()
+    const byFaculty = Map.groupBy(assigned, row => String(row.faculty))
+    for (const row of directory) {
+      const batches = byFaculty.get(String(row._id)) || []
+      row.batchCount = batches.length
+      row.assignedCourses = [...new Set(batches.map(batch => batch.course?.title).filter(Boolean))]
+    }
+  }
+  res.json({ items: directory, total, page, limit })
 })
 accountRoutes.get('/:kind/:id', async (req, res) => {
   const kind = req.params.kind

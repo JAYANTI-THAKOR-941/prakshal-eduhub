@@ -1,119 +1,283 @@
-import { useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Area,AreaChart,CartesianGrid,ResponsiveContainer,Tooltip,XAxis,YAxis } from 'recharts'
-import { ArrowDownToLine,ArrowLeft,ArrowRight,ArrowUpRight,BookOpen,CalendarCheck2,CalendarDays,ChevronDown,ClipboardCheck,GraduationCap,Layers3,Plus,Users,Wallet,Zap, type LucideIcon } from 'lucide-react'
-import { api,admin,canAdmit,canFinance,canTeach,currency,dateLabel,fmt,isoToday,searchParams,type Page,type Row,type Role } from './api'
+import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'framer-motion'
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { toast } from 'sonner'
+import { ArrowDownToLine, ArrowRight, ArrowUpRight, BookOpen, CalendarCheck2, CalendarDays, ClipboardCheck, GraduationCap, Layers3, Plus, Users, Wallet, Zap, type LucideIcon } from 'lucide-react'
+import { api, admin, canAdmit, canFinance, currency, dateLabel, download, fmt, isoToday, nameOf, readable, searchParams, type Page, type Row, type Role } from './api'
 import { useSession } from './session'
-import { Avatar,Badge,Button,Empty,Failure,PageTitle,Skeleton } from './ui'
+import { Avatar, Badge, Button, Empty, Failure, PageTitle, Skeleton } from './ui'
 
-type Metric={label:string;value:string;hint:string;tone:string;icon:LucideIcon;href:string}
-type DashboardData={metrics:Record<string,number|null>;trend:{date:string;admissions:number;attendance:number;marked:number}[];recent:Row[];activeBatches:Row[];upcomingExams:Row[];notices:Row[];activity:{name:string;minutes:number;sessions:number}[];lectureMinutes:number;today:string;windowDays:number}
-function cards(role:Role,m:DashboardData['metrics']):Metric[]{
-  const n=(key:string)=>fmt(m[key]??0)
-  const percent=(key:string)=>m[key]===null?'—':n(key)+'%'
-  const students={label:'Total students',value:n('students'),hint:n('activeStudents')+' active students',tone:'primary',icon:Users,href:'/students'}
-  const batches={label:'Active batches',value:n('batches'),hint:n('courses')+' published courses',tone:'secondary',icon:Layers3,href:'/batches'}
-  const attendance={label:'Attendance today',value:percent('attendance'),hint:n('present')+' of '+n('marked')+' marked present',tone:'success',icon:CalendarCheck2,href:'/attendance'}
-  const revenue={label:'Fee collection',value:currency(m.collection??0),hint:currency(m.pending??0)+' pending in total',tone:'warning',icon:Wallet,href:'/fees'}
-  const tasks={label:'Open assignments',value:n('assignments'),hint:'Published with upcoming deadlines',tone:'warning',icon:ClipboardCheck,href:'/assignments'}
-  switch(role){
-    case 'student':return [
-      {label:'My courses',value:n('courses'),hint:n('batches')+' active batches',tone:'primary',icon:BookOpen,href:'/courses'},
-      {label:'My attendance',value:percent('attendanceOverall'),hint:'Across recorded classes',tone:'success',icon:CalendarCheck2,href:'/attendance'},
-      tasks,
-      {label:'Learning XP',value:n('xp'),hint:n('streak')+' day learning streak',tone:'secondary',icon:Zap,href:'/achievements'},
-    ]
-    case 'faculty':return [batches,attendance,tasks,{label:'Teaching hours',value:((m.lectureMinutes??0)/60).toFixed(1),hint:'Logged in this period',tone:'primary',icon:BookOpen,href:'/lectures'}]
-    case 'accountant':return [revenue,{...revenue,label:'Total billed',value:currency(m.billed??0),hint:'After fees and discounts',tone:'secondary'},{...revenue,label:'Outstanding',value:currency(m.pending??0),hint:'Across all recorded fees',tone:'primary'},students]
-    case 'counsellor':return [students,batches,{label:'Published courses',value:n('courses'),hint:'Available in the course catalog',tone:'success',icon:BookOpen,href:'/courses'},{label:'Enrollment completion',value:percent('completion'),hint:'Across active and completed enrollments',tone:'warning',icon:GraduationCap,href:'/batches'}]
-    default:return [students,batches,attendance,revenue]
-  }
+type CourseProgress = Row & { completed: number; total: number; next?: string }
+type DashboardData = {
+  metrics: Record<string, number | null>
+  trend: { date: string; admissions: number; attendance: number; marked: number }[]
+  recent: Row[]; activeBatches: Row[]; upcomingExams: Row[]; notices: Row[]; agenda: Row[]
+  nextClasses: Row[]; auditActivity: Row[]; deadlines: Row[]; courseProgress: CourseProgress[]
+  activity: { name: string; minutes: number; sessions: number }[]
+  lectureMinutes: number; recordedTodayMinutes: number; today: string; windowDays: number
 }
-const quickActions=[
-  {title:'Add a student',description:'Create a student profile',to:'/students?new=1',icon:Users,tone:'primary',show:canAdmit},
-  {title:'Mark attendance',description:'Record attendance for a batch',to:'/attendance?mark=1',icon:CalendarCheck2,tone:'success',show:canTeach},
-  {title:'Create an assignment',description:'Set coursework and a deadline',to:'/assignments?new=1',icon:ClipboardCheck,tone:'secondary',show:canTeach},
-  {title:'Record a payment',description:'View fees and record collection',to:'/fees',icon:Wallet,tone:'warning',show:canFinance},
-]
-export function Dashboard({reports=false}:{reports?:boolean}){
-  const {user,demo}=useSession()
-  const [days,setDays]=useState('7')
-  const [course,setCourse]=useState('')
-  const [batch,setBatch]=useState('')
-  const [chart,setChart]=useState<'attendance'|'admissions'>(user.role==='counsellor'?'admissions':'attendance')
-  const mayFilter=reports&&user.role!=='student'
-  const courseList=useQuery({queryKey:['dashboard-courses'],queryFn:()=>api<Page>('/records/courses?limit=100'),enabled:mayFilter})
-  const batchList=useQuery({queryKey:['dashboard-batches',course],queryFn:()=>api<Page>('/records/batches?limit=100&course='+course),enabled:mayFilter})
-  const query=useQuery({queryKey:['dashboard',days,course,batch],queryFn:()=>api<DashboardData>('/dashboard?'+searchParams({days,course,batch}))})
-  const data=query.data
-  const role=user.role
-  const label=role==='student'?'Learning dashboard':role==='faculty'?'Faculty dashboard':role==='accountant'?'Finance dashboard':role==='counsellor'?'Admissions dashboard':'Dashboard'
-  const description=role==='student'?'Keep track of your courses, progress and upcoming deadlines.':role==='faculty'?'Plan your classes and keep track of your assigned batches.':role==='accountant'?'Track fee collection, balances and student accounts.':role==='counsellor'?'Manage admissions, enrollments and student opportunities.':"Here’s what’s happening at your institute."
-  const range=<label className="date-filter"><CalendarDays size={16}/><select aria-label="Date range" value={days} onChange={event=>setDays(event.target.value)}><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option></select><ChevronDown size={14}/></label>
-  const today=data?.today||isoToday()
-  const formatted=new Date(today+'T12:00:00+05:30').toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Kolkata'})
-  const greeting='Welcome back, '+user.name.split(' ')[0]+'!'
-  const canSeeChart=role!=='accountant'
-  return <>
-    <PageTitle title={reports?'Reports & analytics':label} description={reports?'Track academic outcomes, operations and fee collection.':description}>
-      {range}{!reports&&canAdmit(role)&&<Button asChild><Link to="/students?new=1"><Plus size={17}/> Add student</Link></Button>}
-      {reports&&canFinance(role)&&<Button asChild variant="outline"><a href="/api/reports/collections"><ArrowDownToLine size={16}/> Collection CSV</a></Button>}
+type Metric = { label: string; value: string; hint: string; icon: LucideIcon; href: string; tone?: string }
+function MetricFigure({ value }: { value: string }) {
+  const reduce = useReducedMotion()
+  const match = value.match(/^(₹)?([\d,]+(?:\.\d+)?)(%| h)?$/)
+  const target = match ? Number(match[2].replaceAll(',','')) : 0
+  const amount = useMotionValue(target)
+  const display = useTransform(amount, input => {
+    if (!match) return value
+    const digits = match[2].includes('.') ? 1 : 0
+    const formatted = input.toLocaleString('en-IN', { maximumFractionDigits: digits })
+    return (match[1] || '') + formatted + (match[3] || '')
+  })
+  useEffect(() => {
+    if (reduce) { amount.set(target); return }
+    const animation = animate(amount,target,{ duration:.4, ease:'easeOut' })
+    return () => animation.stop()
+  }, [amount,reduce,target])
+  return <strong><span className="sr-only">{value}</span><motion.span aria-hidden="true">{display}</motion.span></strong>
+}
+const percentage = (value: number | null) => value === null ? '—' : fmt(value) + '%'
+const hours = (minutes: number) => Number((minutes / 60).toFixed(1)).toLocaleString('en-IN') + ' h'
+const time = (date: string) => new Date(date).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })
+const dayLabel = (date: string) => new Date(date + 'T12:00:00+05:30').toLocaleDateString('en-IN', {
+  weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata',
+})
+
+function metricsFor(role: Role, data: DashboardData): Metric[] {
+  const m = data.metrics
+  const count = (key: string) => fmt(m[key] ?? 0)
+  const students = { label: 'Total students', value: count('students'), hint: count('activeStudents') + ' active accounts', icon: Users, href: '/students' }
+  const batches = { label: 'Active batches', value: count('batches'), hint: count('upcomingBatches') + ' upcoming', icon: Layers3, href: '/batches', tone: 'secondary' }
+  const attendance = { label: 'Attendance today', value: percentage(m.attendance), hint: count('present') + ' of ' + count('marked') + ' attended', icon: CalendarCheck2, href: '/attendance' }
+  const fees = { label: 'Fee collection', value: currency(m.collection ?? 0), hint: 'Payments in selected period', icon: Wallet, href: '/fees', tone: 'warning' }
+  const course = { label: 'Published courses', value: count('courses'), hint: 'Available courses', icon: BookOpen, href: '/courses' }
+  if (role === 'faculty') return [
+    { label: 'Logged today', value: hours(data.recordedTodayMinutes), hint: hours(data.lectureMinutes) + ' in selected period', icon: BookOpen, href: '/lectures' },
+    batches, attendance,
+    { label: 'Pending evaluations', value: count('pendingReviews'), hint: 'Submitted work awaiting a grade', icon: ClipboardCheck, href: '/assignments', tone: 'warning' },
+  ]
+  if (role === 'student') return [
+    { ...course, label: 'My courses', hint: 'Published enrolled courses' },
+    { ...attendance, label: 'My attendance', hint: 'Across all recorded classes', value: percentage(m.attendanceOverall) },
+    { label: 'Upcoming assignments', value: count('assignments'), hint: 'Published with upcoming deadlines', icon: ClipboardCheck, href: '/assignments', tone: 'warning' },
+    { label: 'Learning XP', value: count('xp'), hint: count('streak') + '-day learning streak', icon: Zap, href: '/achievements', tone: 'secondary' },
+  ]
+  if (role === 'accountant') return [fees, { ...fees, label: 'Total billed', value: currency(m.billed ?? 0), hint: 'After discounts' },
+    { ...fees, label: 'Outstanding', value: currency(m.pending ?? 0), hint: 'All outstanding installments' }, students]
+  if (role === 'counsellor') return [students, batches, course, { label: 'Enrollment completion', value: percentage(m.completion), hint: 'Active and completed enrollments', icon: GraduationCap, href: '/enrollments' }]
+  return [students, batches, attendance, fees]
+}
+
+function Panel({ title, detail, action, className = '', children }: {
+  title: string; detail?: string; action?: ReactNode; className?: string; children: ReactNode
+}) {
+  return <section className={'panel ' + className}><div className="panel-heading"><div><h2>{title}</h2>{detail && <p>{detail}</p>}</div>{action}</div>{children}</section>
+}
+const action = (label: string, path: string) => <Link className="plain-link" to={path}>{label} <ArrowRight size={15}/></Link>
+
+function Trend({ data, admission, onlyAdmissions = false, className = 'wide-panel' }: { data: DashboardData; admission: boolean; onlyAdmissions?: boolean; className?: string }) {
+  const [category, setCategory] = useState(onlyAdmissions ? 'admissions' : 'attendance')
+  const reduced = useReducedMotion()
+  const counts = data.trend.map(row => ({ ...row, rate: row.marked ? Math.round(100 * row.attendance / row.marked) : null }))
+  const admissions = category === 'admissions'
+  return <Panel title={admissions ? 'Admissions trend' : 'Attendance trend'} detail={admissions ? 'New students by admission date' : 'Attendance rate on days with marks'}
+    className={'chart-panel ' + className} action={admission && !onlyAdmissions && <div className="segmented">
+      <button aria-pressed={!admissions} className={!admissions ? 'selected' : ''} onClick={() => setCategory('attendance')}>Attendance</button>
+      <button aria-pressed={admissions} className={admissions ? 'selected' : ''} onClick={() => setCategory('admissions')}>Admissions</button>
+    </div>}>
+    <div className="chart-area"><ResponsiveContainer width="100%" height="100%">
+      <AreaChart data={counts} margin={{ top: 10, right: 15, left: -9, bottom: 4 }} aria-label={admissions ? 'Daily admissions' : 'Daily attendance rate'}>
+        <defs><linearGradient id="aurora-trend" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#80b06c" stopOpacity={.42}/><stop offset="100%" stopColor="#e3efd8" stopOpacity={.08}/></linearGradient></defs>
+        <CartesianGrid strokeDasharray="4 5" stroke="var(--line)" vertical={false}/>
+        <XAxis dataKey="date" tickFormatter={dateLabel} minTickGap={17} tickLine={false} axisLine={false} tick={{ fill: '#4d6755', fontSize: 11 }} tickMargin={9}/>
+        <YAxis tickLine={false} axisLine={false} allowDecimals={false} domain={admissions ? [0, 'auto'] : [0, 100]}
+          tickFormatter={value => admissions ? String(value) : value + '%'} tick={{ fill: '#4d6755', fontSize: 11 }}/>
+        <Tooltip labelFormatter={date => dateLabel(String(date))} formatter={value => [admissions ? value : value + '%', admissions ? 'Admissions' : 'Attendance']}
+          contentStyle={{ border: '1px solid var(--line)', borderRadius: 12, fontSize: 12 }}/>
+        <Area type="monotone" dataKey={admissions ? 'admissions' : 'rate'} stroke="var(--primary)" fill="url(#aurora-trend)" strokeWidth={2.5}
+          isAnimationActive={!reduced} animationDuration={380} dot={data.trend.length <= 7}/>
+      </AreaChart>
+    </ResponsiveContainer></div>
+  </Panel>
+}
+
+function Agenda({ data, canMark, className = '' }: { data: DashboardData; canMark: boolean; className?: string }) {
+  const rows = data.agenda.length ? data.agenda : data.nextClasses
+  const agendaToday = data.agenda.length > 0
+  return <Panel title={agendaToday ? 'Today’s schedule' : 'Next classes'} detail={!agendaToday ? 'No classes on today’s timetable' : undefined}
+    action={action('Calendar', '/calendar')} className={className}>
+    {rows.length ? <ol className="agenda-list">{rows.map(row => {
+      const now = Date.now()
+      const state = Date.parse(row.closes) <= now ? 'Ended' : Date.parse(row.starts) <= now ? 'Live' : 'Upcoming'
+      return <li key={row._id}><time dateTime={row.starts}>{time(row.starts)}{!agendaToday && <small>{dateLabel(row.starts)}</small>}</time>
+        <Link className="schedule-title" to={'/timetable?id=' + row._id}><strong>{row.title}</strong>
+          <small>{[nameOf(row.batch), row.classroom].filter(Boolean).join(' · ')} <Badge tone={state === 'Live' ? 'green' : 'neutral'}>{state}</Badge></small>
+        </Link>
+        {canMark && agendaToday && row.batch ? <Button asChild variant="outline" size="small"><Link to={'/attendance?mark=1&batch=' + row.batch._id}>Mark attendance</Link></Button> : <ArrowRight size={16} aria-hidden/>}
+      </li>
+    })}</ol> : <Empty title="No scheduled classes"/>}
+  </Panel>
+}
+
+function Completion({ value, interns, faculty }: { value: number | null; interns: number | null; faculty: number | null }) {
+  const reduced = useReducedMotion()
+  const slices = value === null ? [] : [{ name: 'Completed', value }, { name: 'Active', value: 100 - value }]
+  return <Panel title="Course completion" detail="Across active and completed enrollments">
+    {value === null ? <Empty title="No enrollment data"/> : <div className="completion-ring">
+      <ResponsiveContainer width="100%" height={158}><PieChart aria-label={'Course completion ' + value + '%'}>
+        <Pie data={slices} dataKey="value" innerRadius={55} outerRadius={70} startAngle={90} endAngle={-270} stroke="none" isAnimationActive={!reduced} animationDuration={350}>
+          <Cell fill="var(--primary)"/><Cell fill="var(--sage)"/>
+        </Pie>
+        <Tooltip formatter={value => value + '%'}/>
+      </PieChart></ResponsiveContainer><strong>{value}%</strong>
+    </div>}
+    <div className="dashboard-summary"><span><Users size={15}/> {fmt(faculty ?? 0)} active faculty</span><Link to="/internships"><GraduationCap size={15}/> {fmt(interns ?? 0)} active internships</Link></div>
+  </Panel>
+}
+
+function Finance({ data, className }: { data: DashboardData; className?: string }) {
+  const reduced = useReducedMotion()
+  const totals = [{ name: 'Received', amount: data.metrics.paid ?? 0, fill: '#226d44' }, { name: 'Outstanding', amount: data.metrics.pending ?? 0, fill: '#9bae70' }]
+  return <Panel title="Fee ledger" detail="Branch balance after discounts" className={className} action={action('Fees', '/fees')}>
+    <div className="finance-key">{totals.map(item => <span key={item.name}><small>{item.name}</small><strong>{currency(item.amount)}</strong></span>)}</div>
+    <div className="chart-area"><ResponsiveContainer width="100%" height="100%"><BarChart data={totals} margin={{ top: 4, right: 12, left: 10, bottom: 0 }} aria-label="Received and outstanding fees">
+      <CartesianGrid stroke="var(--line)" vertical={false} strokeDasharray="4 5"/>
+      <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#4d6755', fontSize: 11 }}/>
+      <YAxis width={62} tickLine={false} axisLine={false} tick={{ fill: '#4d6755', fontSize: 10 }} tickFormatter={value => new Intl.NumberFormat('en-IN',{notation:'compact'}).format(value)}/>
+      <Tooltip formatter={value => [currency(Number(value)), 'Amount']}/>
+      <Bar dataKey="amount" radius={[8,8,0,0]} maxBarSize={74} isAnimationActive={!reduced} animationDuration={380}>
+        {totals.map(item => <Cell key={item.name} fill={item.fill}/>)}
+      </Bar>
+    </BarChart></ResponsiveContainer></div>
+  </Panel>
+}
+
+function Feed({ title, rows, route, className }: { title: string; rows: Row[]; route: string; className?: string }) {
+  return <Panel title={title} className={className} action={action('View all', route)}>
+    {rows.length ? <div className="mini-list dashboard-feed">{rows.map(row => <Link key={row._id} to={route + '?id=' + row._id}>
+      <span className="feature-icon tone-primary"><CalendarDays size={16}/></span>
+      <span><strong>{row.title}</strong><small>{dateLabel(row.starts || row.due || row.createdAt)}</small></span><ArrowRight size={15}/>
+    </Link>)}</div> : <Empty title="Nothing to show yet"/>}
+  </Panel>
+}
+
+function RecentStudents({ rows, className }: { rows: Row[]; className?: string }) {
+  return <Panel title="Recent admissions" className={className} action={action('Students', '/students')}>
+    {rows.length ? <div className="mini-list dashboard-feed">{rows.map((row,index) => <Link key={row._id} to={'/students?id=' + row._id}>
+      <Avatar name={row.name} tone={index}/><span><strong>{row.name}</strong><small>{row.code} · {dateLabel(row.admissionDate)}</small></span><Badge>{row.active ? 'active' : 'inactive'}</Badge>
+    </Link>)}</div> : <Empty title="No admissions in this view"/>}
+  </Panel>
+}
+
+function Teaching({ data, className }: { data: DashboardData; className?: string }) {
+  return <Panel title="Teaching activity" detail={hours(data.lectureMinutes) + ' logged during this period'} className={className} action={action('Lecture logs', '/lectures')}>
+    {data.activity.length ? <div className="mini-list dashboard-feed">{data.activity.map((row,index) => <div key={index}>
+      <Avatar name={row.name}/><span><strong>{row.name}</strong><small>{row.sessions} classes logged</small></span><Badge>{hours(row.minutes)}</Badge>
+    </div>)}</div> : <Empty title="No recorded teaching activity"/>}
+    <div className="dashboard-summary"><span>Average assessment score <strong>{percentage(data.metrics.performance)}</strong></span></div>
+  </Panel>
+}
+
+function CourseJourney({ courses }: { courses: CourseProgress[] }) {
+  return <Panel title="Continue learning" className="wide-panel" action={action('My courses', '/courses')}>
+    {courses.length ? <ul className="journey-list">{courses.slice(0,3).map(course=><li key={course._id}>
+      <Link className="journey-row" to={'/knowledge?'+searchParams({course:course._id,id:course.next})}>
+        <span className="feature-icon tone-primary"><BookOpen size={18}/></span>
+        <div><strong>{course.title}</strong><small>{course.total?course.completed+' of '+course.total+' activities complete':'No published activities'}</small>
+          {course.total>0&&<progress value={course.completed} max={course.total} aria-label={course.title+' progress'}/>}
+        </div>
+        <ArrowRight aria-hidden size={15}/>
+      </Link>
+    </li>)}</ul>:<Empty title="No published courses in your enrollments"/>}
+  </Panel>
+}
+
+export function Dashboard({ reports = false }: { reports?: boolean }) {
+  const { user, demo } = useSession()
+  const role = user.role
+  const [days, setDays] = useState('7')
+  const [course, setCourse] = useState('')
+  const [batch, setBatch] = useState('')
+  const mayFilter = reports && role !== 'student'
+  const courseList = useQuery({ queryKey: ['dashboard-courses'], queryFn: () => api<Page>('/records/courses?limit=100'), enabled: mayFilter })
+  const batchList = useQuery({ queryKey: ['dashboard-batches',course], queryFn: () => api<Page>('/records/batches?' + searchParams({ limit:100, course })), enabled: mayFilter })
+  const query = useQuery({ queryKey: ['dashboard',days,course,batch], queryFn: () => api<DashboardData>('/dashboard?' + searchParams({ days, course, batch })),
+    refetchInterval: 60_000 })
+  const data = query.data
+  const today = data?.today || isoToday()
+  const student = role === 'student'
+  const teacher = role === 'faculty'
+  const finance = role === 'accountant'
+  const admissions = role === 'counsellor'
+  const institute = admin(role)
+  const title = reports ? 'Reports & analytics' : student ? 'Learning dashboard' : teacher ? 'Faculty dashboard' : finance ? 'Finance dashboard' : admissions ? 'Admissions dashboard' : 'Dashboard'
+  const resume = data?.courseProgress.find(item => item.next)
+  const shortcutPath = student ? '/knowledge' + (resume ? '?' + searchParams({ course: resume._id, id: resume.next }) : '')
+    : teacher ? '/lectures?new=1' : finance ? '/fees' : admissions ? '/enrollments' : '/reports'
+  const shortcutLabel = student ? 'Continue learning' : teacher ? 'Add lecture log' : finance ? 'Open fee ledger' : admissions ? 'View enrollments' : 'View reports'
+  return <div className={'dashboard-view dashboard-' + (student ? 'student' : teacher ? 'faculty' : finance ? 'finance' : admissions ? 'admissions' : 'admin')}>
+    <PageTitle title={title}>
+      {!reports && canAdmit(role) && <Button asChild><Link to="/students?new=1"><Plus size={16}/> Add student</Link></Button>}
+      {!reports && teacher && <Button asChild><Link to="/attendance?mark=1"><CalendarCheck2 size={16}/> Mark attendance</Link></Button>}
+      {reports && canFinance(role) && <Button variant="outline" onClick={() => download('/reports/collections','collections.csv').catch(error => toast.error(error.message))}><ArrowDownToLine size={16}/> Collection CSV</Button>}
     </PageTitle>
-    {mayFilter&&<div className="report-filters panel"><label>Course<select value={course} onChange={event=>{setCourse(event.target.value);setBatch('')}}><option value="">All courses</option>{courseList.data?.items.map(row=><option key={row._id} value={row._id}>{row.title}</option>)}</select></label><label>Batch<select value={batch} onChange={event=>setBatch(event.target.value)}><option value="">All batches</option>{batchList.data?.items.map(row=><option key={row._id} value={row._id}>{row.title}</option>)}</select></label></div>}
-    {!reports&&<section className="hero" aria-label="Welcome">
-      <div className="hero-art" aria-hidden="true"/>
-      <div className="hero-content"><span className="hero-date"><CalendarDays size={14}/>{formatted}</span><h2>{greeting}</h2>
-        <p>{role==='student'?'Pick up where you left off and keep learning.':role==='faculty'?'Your teaching schedule and classroom activity are in one place.':'Your campus activity, academics and operations at a glance.'}</p>
-        <Button asChild variant="light" size="small"><Link to={role==='student'?'/knowledge':'/reports'}>{role==='student'?'Continue learning':'View reports'}<ArrowRight size={15}/></Link></Button>
+    {mayFilter && <div className="report-filters panel"><label>Course<select value={course} onChange={event => {setCourse(event.target.value);setBatch('')}}>
+      <option value="">All courses</option>{courseList.data?.items.map(row => <option key={row._id} value={row._id}>{row.title}</option>)}</select></label>
+      <label>Batch<select value={batch} onChange={event => setBatch(event.target.value)}><option value="">All batches</option>
+        {batchList.data?.items.map(row => <option key={row._id} value={row._id}>{row.title}</option>)}</select></label></div>}
+    {!reports&&<section className="dashboard-intro" aria-label="Welcome">
+      <div>
+        <time className="dashboard-today" dateTime={today}><CalendarDays size={15}/>{dayLabel(today)}</time>
+        <h2>Welcome back, {user.name.split(' ')[0]}!</h2>
+        {student&&resume&&<p>{resume.title}</p>}
       </div>
+      <Button asChild variant="outline" size="small"><Link to={shortcutPath}>{shortcutLabel}<ArrowRight size={15}/></Link></Button>
     </section>}
-    {query.error?<Failure error={query.error} retry={query.refetch}/>:!data?<div className="panel"><Skeleton rows={6}/></div>:<>
-      <div className="metrics-grid">{cards(role,{...data.metrics,lectureMinutes:data.lectureMinutes}).map(({label,value,hint,icon:Icon,tone,href})=><Link to={href} key={label} className="metric panel">
-        <span className={'feature-icon tone-'+tone}><Icon size={20} strokeWidth={1.9}/></span><ArrowUpRight className="metric-arrow" size={17}/>
-        <span className="metric-label">{label}</span><strong>{value}</strong><small>{hint}</small>
-      </Link>)}</div>
-      <div className="dashboard-grid">
-        <section className="panel chart-panel">
-          <div className="panel-heading"><div><h2>{canSeeChart?'Activity overview':'Collection overview'}</h2><p>{canSeeChart?'Daily activity in the selected period':'Fee ledger totals across this branch'}</p></div>
-            {canSeeChart&&canAdmit(role)&&<div className="segmented" aria-label="Chart activity"><button className={chart==='attendance'?'selected':''} onClick={()=>setChart('attendance')}>Attendance</button><button className={chart==='admissions'?'selected':''} onClick={()=>setChart('admissions')}>Admissions</button></div>}
-            {canSeeChart&&!canAdmit(role)&&<span className="chart-label"><i/>{chart==='attendance'?'Present':'Admissions'}</span>}
+    <section className="dashboard-metrics panel" aria-label="Key figures">
+      <div className="dashboard-metrics-heading">
+        <h2>{institute?'Campus overview':student?'My progress':teacher?'Teaching overview':finance?'Finance overview':'Admissions overview'}</h2>
+        <label className="date-filter"><CalendarDays size={15}/><select aria-label="Date range" value={days} onChange={event=>setDays(event.target.value)}>
+          <option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option>
+        </select></label>
+      </div>
+      {query.error?<Failure error={query.error} retry={query.refetch}/>:!data?<Skeleton rows={3}/>:<div className="metrics-grid">
+        {metricsFor(role,data).map(({label,value,hint,icon:Icon,href,tone})=><Link to={href} className="metric" key={label}>
+          <div className="dashboard-metric-label"><span className={'feature-icon tone-'+(tone||'primary')}><Icon size={16}/></span>
+            <span className="metric-label">{label}</span><ArrowUpRight size={15} aria-hidden/>
           </div>
-          {canSeeChart?<div className="chart-area"><ResponsiveContainer width="100%" height="100%"><AreaChart data={data.trend} margin={{top:13,right:12,left:-22,bottom:1}}>
-            <defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--primary)" stopOpacity={.22}/><stop offset="100%" stopColor="var(--primary)" stopOpacity={.02}/></linearGradient></defs>
-            <CartesianGrid strokeDasharray="4 4" stroke="var(--line)" vertical={false}/><XAxis dataKey="date" tickFormatter={value=>dateLabel(value)} tick={{fontSize:11,fill:'var(--body)'}} axisLine={false} tickLine={false} minTickGap={16} tickMargin={12}/>
-            <YAxis tick={{fontSize:11,fill:'var(--body)'}} axisLine={false} tickLine={false} allowDecimals={false} tickCount={5}/>
-            <Tooltip labelFormatter={value=>dateLabel(String(value))} formatter={value=>[value,chart==='attendance'?'Present':'Admissions']} contentStyle={{border:'1px solid var(--line)',borderRadius:10,fontSize:12,boxShadow:'0 6px 24px #10101015'}}/>
-            <Area type="monotone" dataKey={chart} stroke="var(--primary)" strokeWidth={2.5} fill="url(#chart-fill)" dot={data.trend.length<=7?{r:3,fill:'var(--paper)',stroke:'var(--primary)',strokeWidth:2}:false} activeDot={{r:5,fill:'var(--primary)',stroke:'var(--paper)',strokeWidth:2}}/>
-          </AreaChart></ResponsiveContainer></div>:<div className="finance-overview"><span><small>Received</small><strong>{currency(data.metrics.paid??0)}</strong></span><span><small>Outstanding</small><strong>{currency(data.metrics.pending??0)}</strong></span><progress value={data.metrics.paid??0} max={data.metrics.billed||1}/></div>}
-        </section>
-        <section className="panel quick-panel">
-          <div className="panel-heading"><div><h2>{role==='student'?'Learning shortcuts':'Quick actions'}</h2><p>{role==='student'?'Return to your learning workspace':'Common tasks for your workspace'}</p></div><span className="quick-zap"><Zap size={17}/></span></div>
-          <div className="quick-list">{(role==='student'?[
-            {title:'Browse study materials',description:'Find lessons and bookmarks',to:'/knowledge',icon:BookOpen,tone:'primary'},
-            {title:'View assignments',description:'Check deadlines and feedback',to:'/assignments',icon:ClipboardCheck,tone:'secondary'},
-            {title:'Learning calendar',description:'See your upcoming schedule',to:'/calendar',icon:CalendarDays,tone:'success'},
-          ]:quickActions.filter(item=>item.show(role))).map(({title,description,to,icon:Icon,tone})=><Link className="quick-row" key={to} to={to}><span className={'feature-icon tone-'+tone}><Icon size={17}/></span><span><strong>{title}</strong><small>{description}</small></span><ArrowRight size={15}/></Link>)}
-          {role==='accountant'&&<Link to="/students" className="quick-row"><span className="feature-icon tone-secondary"><Users size={17}/></span><span><strong>View student accounts</strong><small>Find student information</small></span><ArrowRight size={15}/></Link>}</div>
-        </section>
-      </div>
-      <div className="dashboard-grid lower-grid">
-        <section className="panel">
-          <div className="panel-heading"><div><h2>{canAdmit(role)?'Recent admissions':role==='student'?'My batches':'Active batches'}</h2><p>{canAdmit(role)?'Latest students who joined your institute':'Course schedule and assigned faculty'}</p></div><Button asChild variant="outline" size="small"><Link to={canAdmit(role)?'/students':'/batches'}>View all <ArrowRight size={14}/></Link></Button></div>
-          {canAdmit(role)?data.recent.length?<div className="table-wrap"><table><thead><tr><th>Student</th><th>Admission date</th><th>Status</th></tr></thead><tbody>{data.recent.map((row,i)=><tr key={row._id}><td><Link className="identity-cell" to={'/students?id='+row._id}><Avatar name={row.name} tone={i}/><span><strong>{row.name}</strong><small>{row.code}</small></span></Link></td><td>{dateLabel(row.admissionDate)}</td><td><Badge>{row.active?'active':'inactive'}</Badge></td></tr>)}</tbody></table></div>:<Empty title="No admissions in this view"/>:data.activeBatches.length?<div className="mini-list">{data.activeBatches.map(row=><Link to={'/batches?id='+row._id} key={row._id}><span className="feature-icon tone-secondary"><Layers3 size={17}/></span><span><strong>{row.title}</strong><small>{row.timing || 'Schedule to be confirmed'} · {row.faculty?.name}</small></span><Badge>{row.status}</Badge></Link>)}</div>:<Empty title="No batches in this view"/>}
-        </section>
-        <section className="panel"><div className="panel-heading"><div><h2>{canTeach(role)||role==='student'?'Upcoming exams':'Announcements'}</h2><p>{canTeach(role)||role==='student'?'Scheduled assessments':'Updates from the institute'}</p></div><Link className="plain-link" to={canTeach(role)||role==='student'?'/exams':'/announcements'}>View all <ArrowRight size={14}/></Link></div>
-          <div className="mini-list">{(canTeach(role)||role==='student'?data.upcomingExams:data.notices).map(row=><Link key={row._id} to={(row.starts?'/exams':'/announcements')+'?id='+row._id}><span className="feature-icon tone-primary"><CalendarDays size={17}/></span><span><strong>{row.title}</strong><small>{dateLabel(row.starts||row.createdAt)}</small></span><ArrowRight size={15}/></Link>)}</div>
-          {!(canTeach(role)||role==='student'?data.upcomingExams:data.notices).length&&<Empty title="Nothing scheduled yet"/>}
-        </section>
-      </div>
-      {(reports||admin(role))&&<div className="dashboard-grid lower-grid">
-        <section className="panel"><div className="panel-heading"><div><h2>Faculty activity</h2><p>Logged teaching time during this period</p></div><Button asChild size="small" variant="outline"><Link to="/lectures">Lecture logs</Link></Button></div>
-        {data.activity.length?<div className="mini-list">{data.activity.map(row=><div key={row.name}><Avatar name={row.name}/><span><strong>{row.name}</strong><small>{row.sessions} sessions</small></span><Badge>{(row.minutes/60).toFixed(1)+' h'}</Badge></div>)}</div>:<Empty title="No recorded teaching activity"/>}</section>
-        <section className="panel"><div className="panel-heading"><div><h2>Academic outcomes</h2><p>Completion and assessment averages</p></div></div><div className="finance-overview"><span><small>Course completion</small><strong>{data.metrics.completion===null?'—':data.metrics.completion+'%'}</strong></span><span><small>Average assessment score</small><strong>{data.metrics.performance===null?'—':data.metrics.performance+'%'}</strong></span><span><small>Faculty accounts</small><strong>{data.metrics.faculty}</strong></span><span><small>Open assignments</small><strong>{data.metrics.assignments}</strong></span></div></section>
+          <MetricFigure value={value}/><small>{hint}</small>
+        </Link>)}
       </div>}
-    </>}
-    <footer className="page-footer"><span>© {today.slice(0,4)} Prakshal IT Academy</span>{demo&&<span>Demonstration workspace</span>}</footer>
-  </>
+    </section>
+    {data&&
+      <div className="dashboard-bento">
+        {student && <><CourseJourney courses={data.courseProgress}/><Feed title="Upcoming deadlines" rows={data.deadlines} route="/assignments" className="side-panel"/>
+          <Agenda data={data} canMark={false} className="half-panel"/><Feed title="Upcoming examinations" rows={data.upcomingExams} route="/exams" className="half-panel"/>
+          <Trend data={data} admission={false}/><Feed title="Announcements" rows={data.notices} route="/announcements" className="side-panel"/></>}
+        {teacher && <><Agenda data={data} canMark className="wide-panel"/><Teaching data={data} className="side-panel"/>
+          <Trend data={data} admission={false} className="half-panel"/><Feed title="Upcoming examinations" rows={data.upcomingExams} route="/exams" className="half-panel"/>
+          <Panel title="Assigned batches" className="full-panel" action={action('All batches', '/batches')}>
+            {data.activeBatches.length ? <div className="mini-list dashboard-feed">{data.activeBatches.map(row => <Link key={row._id} to={'/batches?id=' + row._id}>
+              <span className="feature-icon tone-secondary"><Layers3 size={17}/></span><span><strong>{row.title}</strong><small>{nameOf(row.course)}{row.timing ? ' · ' + row.timing : ''}</small></span><Badge>{row.status}</Badge>
+            </Link>)}</div> : <Empty title="No batches assigned"/>}
+          </Panel></>}
+        {institute && <><Trend data={data} admission/><Agenda data={data} canMark className="side-panel"/>
+          <Completion value={data.metrics.completion} interns={data.metrics.internships} faculty={data.metrics.activeFaculty}/>
+          <Feed title="Upcoming examinations" rows={data.upcomingExams} route="/exams"/>
+          <Finance data={data}/><Panel title="Recent administrative activity" className="half-panel" action={action('Audit history', '/audit-logs')}>
+            {data.auditActivity.length ? <div className="mini-list dashboard-feed">{data.auditActivity.map(row => <div key={row._id}>
+              <Avatar name={row.actor?.name || 'EduHub'}/><span><strong>{readable(row.action.replaceAll('.', ' ').replaceAll('-', ' '))}</strong>
+                <small>{row.actor?.name || 'EduHub'} · {dateLabel(row.createdAt)}</small></span>
+            </div>)}</div> : <Empty title="No recent administrative activity"/>}
+          </Panel><RecentStudents rows={data.recent} className="half-panel"/><Teaching data={data} className="full-panel"/></>}
+        {finance && <><Finance data={data} className="wide-panel"/><Feed title="Announcements" rows={data.notices} route="/announcements" className="side-panel"/></>}
+        {admissions && <><Trend data={data} admission onlyAdmissions/><RecentStudents rows={data.recent} className="side-panel"/><Feed title="Announcements" rows={data.notices} route="/announcements" className="half-panel"/>
+          <Panel title="Admissions workspace" className="half-panel"><div className="mini-list dashboard-feed">
+            <Link to="/students?new=1">Add student <ArrowRight size={16}/></Link><Link to="/enrollments">Manage enrollments <ArrowRight size={16}/></Link>
+            <Link to="/career">Career Hub <ArrowRight size={16}/></Link></div></Panel></>}
+      </div>
+    }
+    <footer className="page-footer"><span>© {today.slice(0,4)} Prakshal IT Academy</span>{demo && <span>Demonstration workspace</span>}</footer>
+  </div>
 }
-

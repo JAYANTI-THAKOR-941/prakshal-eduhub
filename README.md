@@ -11,11 +11,11 @@ npm ci
 npm run dev
 ```
 
-Open [localhost:5173](http://localhost:5173). With no `MONGODB_URI` configured, development starts an isolated MongoDB replica set, seeds demonstration records, and opens the branch administrator dashboard. The first run downloads a MongoDB server binary. The account menu can switch among all six roles. Demo changes are discarded when the demo API stops.
+Open [localhost:5173](http://localhost:5173). With no `MONGODB_URI` configured, development starts an isolated MongoDB replica set, seeds demonstration records, and opens the branch administrator dashboard. The first run downloads a MongoDB server binary. The account menu can switch among all six roles. Demo changes are discarded when the demo API stops. Demo mode disables SMTP, Cloudinary, and OpenAI.
 
 `npm run demo` explicitly starts a fresh demo. `npm run build` builds the frontend. `npm test` runs the API integration tests against an isolated MongoDB replica set. The demo is disabled in production.
 
-Run `npx playwright install chromium` once and then `npm run test:browser` against the running demo. The browser test creates a demo student and checks the desktop and mobile workspaces. Set `EDUHUB_BROWSER_CHANNEL=chrome` to use an installed Chrome instead.
+Run `npx playwright install chromium` once and then `npm run test:browser` against the running demo. The browser suite exercises academic workflows and checks all six dashboards at desktop, tablet, and mobile widths. Set `EDUHUB_BROWSER_CHANNEL=chrome` to use an installed Chrome instead.
 
 ## Run with a persistent database
 
@@ -41,7 +41,7 @@ Use the repository root for the Vercel project. `vercel.json` installs the npm w
 
 Optional Cloudinary credentials enable authenticated file uploads. Allowed attachments are size-limited and served through short-lived signed downloads after a branch and record authorization check. Set `REGISTRATION_OPEN=true` only if the branch accepts self-registered student accounts.
 
-Set `SMTP_URL` and `MAIL_FROM` on the API to enable account recovery and welcome emails. Use an `smtps://` connection or an SMTP server that supports STARTTLS. Put the user-facing site first in `APP_ORIGINS` so the sign-in and recovery links point to it. New student and faculty accounts receive a welcome message with their login email and temporary password. Student imports generate a separate temporary password for each student when SMTP is configured. If delivery fails, the account is still created and the administrator can see the failure in the form or import results.
+Set `SMTP_URL` and `MAIL_FROM` on the API to enable account recovery and welcome emails. Use an `smtps://` connection or an SMTP server that supports STARTTLS. Put the user-facing site first in `APP_ORIGINS` so sign-in and recovery links point to it. Individually created student and faculty accounts receive a welcome message. Bulk student and faculty imports default to email off. When the operator selects welcome emails, each imported account receives a unique temporary password. Import results show delivery failures and row validation errors.
 
 Set `OPENAI_API_KEY` and `OPENAI_MODEL` on the API to enable the learning assistant. It uses authorized lesson content, applies a per-account request limit and sends text requests with response storage disabled. Configure a model available to your OpenAI project. [OpenAI developer quickstart](https://developers.openai.com/api/docs/quickstart)
 
@@ -56,6 +56,8 @@ Sources for deployment settings include the [Render health check guide](https://
 - **Students** see their own enrollment, marks, attendance, notices, fees and certificates. They can complete lessons, submit assignments, take timed exams and save lab work.
 - **Accountants** manage branch fees, payments, receipts and collection exports.
 - **Counsellors** manage student admission and enrollment and maintain career opportunities.
+
+The attendance register shows day, week, or month views in campus time. Authorized staff can import Excel or Google Sheets CSV files with `code`, `day`, `status`, and an optional `note`. Preview shows duplicate records, blank statuses, and conflicts. Imports add valid new marks. Use the register to correct a saved mark and see its audit history. Class status records distinguish holidays and cancellations while keeping existing attendance intact.
 
 Use the [API reference](docs/API.md) for route details and the [implementation checklist](IMPLEMENTATION.md) for tested coverage and remaining work. Files under `backend/scripts` handle demo seeding and administrator provisioning.
 

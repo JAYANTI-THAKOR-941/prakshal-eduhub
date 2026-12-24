@@ -1,20 +1,18 @@
 import { Router } from 'express'
 import { randomBytes } from 'node:crypto'
-import { readSheet } from 'read-excel-file/node'
 import writeExcelFile from 'write-excel-file/node'
-import multer from 'multer'
-import { parse } from 'csv-parse/sync'
 import { z } from 'zod'
-import { academic, admissions, finance, HttpError } from './config.mjs'
-import { allow, passwordSchema } from './auth.mjs'
-import { Attendance, Payment, User, dayInIndia, objectId } from './models.mjs'
-import { inList, scopeFor } from './access.mjs'
-import { createPerson } from './resources.mjs'
+import { academic, admissions, admins, finance, HttpError } from './config.mjs'
+import { allow, audit, emailSchema, passwordSchema } from './auth.mjs'
+import { Attendance, Payment, User, dayInIndia } from './models.mjs'
+import { inList } from './access.mjs'
+import { createPerson, note, text } from './resources.mjs'
 import { pdf } from './operations.mjs'
 import { emailConfigured, sendWelcomeEmail } from './mail.mjs'
+import { spreadsheetRows, spreadsheetUpload } from './spreadsheets.mjs'
+import { attendanceFilter } from './attendance.mjs'
 
 export const reportRoutes=Router()
-const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:650_000,files:1,fields:2}})
 const cell = value => typeof value==='string' && /^[=+\-@\t\r]/.test(value) ? "'"+value : (value??'')
 const csv = (res,filename,rows) => {
   res.type('text/csv').attachment(filename).send('\uFEFF'+rows.map(row=>row.map(value=>'"'+String(cell(value)).replaceAll('"','""')+'"').join(',')).join('\r\n'))
@@ -31,52 +29,68 @@ reportRoutes.get('/students',allow(...admissions),async (req,res)=>{
   if(req.query.format==='xlsx') return workbook(res,'students.xlsx',data)
   csv(res,'students.csv',data)
 })
-reportRoutes.post('/students/import',allow(...admissions),upload.single('file'),async (req,res)=>{
-  const welcomeEnabled = emailConfigured()
-  const sharedPassword = welcomeEnabled ? undefined : passwordSchema.parse(req.body.password)
-  if(!req.file || !/\.(xlsx|csv)$/i.test(req.file.originalname)) throw new HttpError(400,'Attach a CSV or XLSX file.')
-  let rows
-  try {
-    if(/\.xlsx$/i.test(req.file.originalname)) {
-      const sheet=await readSheet(req.file.buffer)
-      if(!sheet.length || sheet.length>101 || sheet.some(row=>row.length>8)) throw new Error('Import too large.')
-      const values=sheet.map(row=>row.map(value=>String(value??'').trim()))
-      const [headers,...entries]=values
-      rows=entries.map(row=>Object.fromEntries(headers.map((header,index)=>[header,row[index]||''])))
-    } else {
-      rows=parse(req.file.buffer,{columns:true,bom:true,skip_empty_lines:true,trim:true,to:100})
+const importFields = {
+  name: text(120), email: emailSchema, phone: note(30).optional(), education: note(250).optional(), specialization: note(250).optional(),
+}
+for (const [kind, permissions] of [['students', admissions], ['faculty', admins]]) {
+  const optional = kind === 'faculty' ? ['phone', 'education', 'specialization'] : ['phone', 'education']
+  reportRoutes.post('/' + kind + '/import', allow(...permissions), spreadsheetUpload, async (req, res) => {
+    const options = z.strictObject({
+      preview: z.enum(['true','false']).optional(), sendWelcome: z.enum(['true','false']).optional(), password: z.string().optional(),
+    }).parse(req.body)
+    const source = await spreadsheetRows(req.file, { required: ['name','email'], optional, limit: 100 })
+    const schema = z.object(importFields)
+    const rows = source.map(({ row, values }) => ({ row, values, parsed: schema.safeParse(values) }))
+    const emails = rows.flatMap(({ parsed }) => parsed.success ? [parsed.data.email] : [])
+    const duplicates = new Set(await User.distinct('email', { email: inList(emails) }))
+    const seen = new Set()
+    const errors = []
+    const ready = []
+    for (const entry of rows) {
+      const { row, parsed } = entry
+      if (!parsed.success) {
+        errors.push({ row, error: parsed.error.issues.map(issue => issue.path.join('.') + ': ' + issue.message).join(' · ') })
+      } else if (seen.has(parsed.data.email) || duplicates.has(parsed.data.email)) {
+        errors.push({ row, error: seen.has(parsed.data.email) ? 'Duplicate email in this file.' : 'Email already exists.' })
+      } else {
+        ready.push({ row, ...parsed.data })
+      }
+      if (parsed.success) seen.add(parsed.data.email)
     }
-  } catch { throw new HttpError(400,'Use a valid spreadsheet with up to 100 rows and name, email, phone and education headers.') }
-  if(!rows?.length) throw new HttpError(400,'No students were found in the file.')
-  const errors=[]
-  const deliveries = []
-  let emailBatch = []
-  let imported=0
-  for(const [index,row] of rows.entries()) {
-    const password = sharedPassword ?? randomBytes(18).toString('base64url')
-    try {
-      const account = await createPerson(req, 'students', { name: row.name, email: row.email, phone: row.phone || '', education: row.education || '', password })
-      imported++
-      if (welcomeEnabled) emailBatch.push(sendWelcomeEmail(account, password).then(status => ({ row: index + 2, status })))
-    } catch (error) {
-      errors.push({ row: index + 2, error: error.code === 11000 ? 'Email already exists.' : 'Name or email is missing or invalid.' })
+    if (options.preview === 'true') {
+      return res.json({ ready: ready.length, rows: rows.map(({ row, values }) => ({
+        row, name: values.name.slice(0, 120), email: values.email.slice(0, 254),
+        error: errors.find(entry => entry.row === row)?.error,
+      })) })
     }
-    if (emailBatch.length === 5) {
-      deliveries.push(...await Promise.all(emailBatch))
-      emailBatch = []
+    const welcomeEnabled = options.sendWelcome === 'true'
+    if (welcomeEnabled && !emailConfigured()) throw new HttpError(503, 'Configure email delivery before enabling welcome emails.')
+    const sharedPassword = ready.length && !welcomeEnabled ? passwordSchema.parse(options.password) : undefined
+    const deliveries = []
+    let imported = 0
+    for (const { row, ...values } of ready) {
+      const password = sharedPassword ?? randomBytes(18).toString('base64url')
+      try {
+        const account = await createPerson(req, kind, { ...values, password })
+        imported++
+        if (welcomeEnabled) deliveries.push({ row, status: await sendWelcomeEmail(account, password) })
+      } catch (error) {
+        if (error.code !== 11000) throw error
+        errors.push({ row, error: 'Email already exists.' })
+      }
     }
-  }
-  deliveries.push(...await Promise.all(emailBatch))
-  const unsentRows = deliveries.filter(delivery => delivery.status !== 'sent').map(delivery => delivery.row)
-  res.json({ imported, errors, welcomeEmails: { enabled: welcomeEnabled, sent: deliveries.length - unsentRows.length, unsentRows } })
-})
+    errors.sort((a,b) => a.row - b.row)
+    const unsentRows = deliveries.filter(delivery => delivery.status !== 'sent').map(delivery => delivery.row)
+    const welcomeEmails = { enabled: welcomeEnabled, sent: deliveries.length - unsentRows.length, unsentRows }
+    await audit(req, kind + '.imported', '', { imported, errors, welcomeEmails })
+    res.json({ imported, errors, welcomeEmails })
+  })
+}
 reportRoutes.get('/attendance',allow(...academic,'student'),async (req,res)=>{
-  const scope=await scopeFor(req)
-  const filter={branch:req.branch,...(req.user.role==='student'?{student:req.user._id}:req.user.role==='faculty'?{batch:inList(scope.batches)}:{})}
-  if(objectId(req.query.batch)) (filter.$and||=[]).push({batch:req.query.batch})
-  if(typeof req.query.month==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(req.query.month)) filter.day={$regex:'^'+req.query.month}
-  const rows=await Attendance.find(filter).sort({day:-1}).populate('student','name code').populate('batch','title').limit(10000).lean()
-  const data=[['Date','Student ID','Name','Batch','Status'],...rows.map(row=>[row.day,row.student?.code,row.student?.name,row.batch?.title,row.status])]
+  const filter=await attendanceFilter(req)
+  const rows=await Attendance.find(filter).sort({day:-1,_id:1}).populate('student','name code').populate('batch','title').limit(10001).lean()
+  if(rows.length>10000) throw new HttpError(400,'Choose a smaller period or a batch to export at most 10,000 attendance marks.')
+  const data=[['Date','Student ID','Name','Batch','Status','Note'],...rows.map(row=>[row.day,row.student?.code,row.student?.name,row.batch?.title,row.status,row.note])]
   if(req.query.format==='pdf') return pdf(res,'attendance.pdf',doc=>{
     doc.fontSize(20).text('Attendance report').moveDown().fontSize(9)
     for(const row of data.slice(1)) doc.text(row.filter(Boolean).join('  |  '))

@@ -1,9 +1,10 @@
 import { useEffect,useRef,useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownToLine,ArrowRight,Clock3,ExternalLink,Play,Plus,Send } from 'lucide-react'
+import { Bar,BarChart,CartesianGrid,ResponsiveContainer,Tooltip,XAxis,YAxis } from 'recharts'
+import { ArrowDownToLine,ArrowLeft,ArrowRight,Clock3,ExternalLink,Flag,Play,Plus,Send } from 'lucide-react'
 import { toast } from 'sonner'
-import { api,admin,canFinance,canTeach,currency,download,nameOf,queryClient,shortDate,type Page,type Row } from './api'
+import { api,admin,canAdmit,canFinance,canTeach,currency,download,nameOf,queryClient,shortDate,type Page,type Row } from './api'
 import { DataForm,f,pick,ref } from './forms'
 import { useSession } from './session'
 import { Badge,Button,Empty,Failure,Skeleton } from './ui'
@@ -32,10 +33,23 @@ export function RecordWorkflow({kind,row}:{kind:string;row:Row}){
   </div></div>
   if(kind==='courses')return ['accountant','counsellor'].includes(user.role)?null:<div className="workflow"><Button variant="outline" asChild><Link to={'/knowledge?course='+row._id}>Open course materials <ArrowRight size={15}/></Link></Button></div>
   if(kind==='batches')return <BatchProgress row={row}/>
+  if(kind==='curriculum'&&canTeach(user.role))return <CurriculumHistory row={row}/>
   if(kind==='faculty'&&admin(user.role))return <><FacultyAttendance faculty={row._id}/><div className="workflow inline-actions"><Button variant="outline" asChild><Link to={'/lectures?faculty='+row._id}>Teaching history</Link></Button><Button variant="outline" asChild><Link to={'/batches?faculty='+row._id}>Assigned batches</Link></Button></div></>
   if(kind==='students')return <><div className="workflow inline-actions"><Button variant="outline" asChild><Link to={'/enrollments?student='+row._id}>Enrollment history</Link></Button>{canTeach(user.role)&&<Button variant="outline" asChild><Link to={'/attendance?student='+row._id}>Attendance history</Link></Button>}{canFinance(user.role)&&<Button variant="outline" asChild><Link to={'/fees?student='+row._id}>Fee history</Link></Button>}</div>{canTeach(user.role)&&<StudentHistory student={row._id}/>}</>
   if(kind==='opportunities'&&row.url)return <div className="workflow"><Button asChild><a href={row.url} target="_blank" rel="noreferrer">View application <ExternalLink size={16}/></a></Button></div>
   return null
+}
+function CurriculumHistory({row}:{row:Row}){
+  const [open,setOpen]=useState(false)
+  const history=useQuery({queryKey:['curriculum-history',row._id],queryFn:()=>api<Page>('/records/curriculum/'+row._id+'/history?limit=20'),enabled:open})
+  return <details className="workflow" onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>Content version history</summary>
+    {open&&(history.error?<Failure error={history.error}/>:history.isLoading?<Skeleton rows={2}/>:history.data?.items.length?
+      history.data.items.map(version=><details className="detail-text" key={version._id}><summary>{shortDate(version.createdAt)} · {version.editor?.name||'Staff'}</summary>
+        <p><strong>{version.previous.title}</strong> · {version.previous.status}</p>
+        {version.previous.body&&<p>{version.previous.body}</p>}
+      </details>):<Empty title="No earlier versions"/>)}
+  </details>
 }
 function StudentHistory({student}:{student:string}){
   const path='/student-history/'+student
@@ -52,6 +66,7 @@ function StudentHistory({student}:{student:string}){
 }
 function BatchProgress({row}:{row:Row}){
   const {user}=useSession()
+  const [enrolling,setEnrolling]=useState(false)
   const academic=canTeach(user.role)||user.role==='student'
   const course=row.course?._id||row.course
   const progress=useQuery({queryKey:['batch-progress',row._id],queryFn:()=>api<{minutes:number;target:number;chapters:{name:string;minutes:number}[]}>('/batch-progress/'+row._id),enabled:academic})
@@ -60,7 +75,12 @@ function BatchProgress({row}:{row:Row}){
     {value&&<div className="progress-block"><strong>Syllabus delivery</strong><div><span>{(value.minutes/60).toFixed(1)} hours logged</span><span>{(Math.max(0,value.target-value.minutes)/60).toFixed(1)} remaining</span></div><progress value={value.minutes} max={value.target||1}/>
       {value.chapters.length>0&&<details><summary>Chapter hours</summary>{value.chapters.map(chapter=><p key={chapter.name}>{chapter.name} · {(chapter.minutes/60).toFixed(1)} h</p>)}</details>}
     </div>}
-    <div className="inline-actions"><Button asChild variant="outline"><Link to={'/enrollments?batch='+row._id}>Batch enrollments</Link></Button>{academic&&<Button asChild variant="outline"><Link to={'/calendar?batch='+row._id}>Timetable</Link></Button>}{canTeach(user.role)&&<Button asChild variant="outline"><Link to={'/attendance?batch='+row._id+'&mark=1'}>Mark attendance</Link></Button>}{academic&&course&&<Button asChild variant="outline"><Link to={'/knowledge?course='+course}>Learning materials</Link></Button>}</div>
+    <div className="inline-actions"><Button asChild variant="outline"><Link to={'/enrollments?batch='+row._id}>Batch enrollments</Link></Button>{academic&&<Button asChild variant="outline"><Link to={'/calendar?batch='+row._id}>Timetable</Link></Button>}{canTeach(user.role)&&<Button asChild variant="outline"><Link to={'/attendance?batch='+row._id+'&mark=1'}>Mark attendance</Link></Button>}{academic&&course&&<Button asChild variant="outline"><Link to={'/knowledge?course='+course}>Learning materials</Link></Button>}
+      {canAdmit(user.role)&&<Button size="small" onClick={()=>setEnrolling(!enrolling)}><Plus size={15}/> Enroll students</Button>}</div>
+    {enrolling&&<DataForm fields={[f('students','Students','multi',{ref:'/accounts/students',required:true,hint:'Use Ctrl or Cmd to select multiple students.'})]} label="Enroll selected students" onCancel={()=>setEnrolling(false)} onSubmit={async values=>{
+      const result=await api<{added:number}>('/records/batches/'+row._id+'/enroll','POST',values)
+      setEnrolling(false);queryClient.invalidateQueries();toast.success(result.added+' enrollments added.')
+    }}/>}
   </div>
 }
 function Payments({row}:{row:Row}){
@@ -77,13 +97,16 @@ function Submissions({row}:{row:Row}){
   const {user}=useSession()
   const student=user.role==='student'
   const path='/assignments/'+row._id+'/submissions'
-  const q=useQuery({queryKey:[path],queryFn:()=>api<Page>(path+'?limit=100')})
+  const q=useQuery({queryKey:[path],queryFn:()=>api<Page&{started:boolean}>(path+'?limit=100')})
   const [selected,setSelected]=useState<Row>()
   const own=q.data?.items[0]
   return <section className="workflow"><div className="workflow-head"><h4>{student?'Your submission':'Student submissions'}</h4>{own&&student&&<Badge>{own.status}</Badge>}</div>
     {q.error?<Failure error={q.error}/>:q.isLoading?<Skeleton rows={2}/>:student?<>{own&&<div className="detail-text"><p>{own.body}</p>{own.attachment&&<a href={own.attachment} target="_blank" rel="noreferrer">Open attachment</a>}{own.late&&<Badge>late</Badge>}{own.status==='graded'&&<p><strong>{own.marks} / {row.maximum}</strong> · {own.feedback||'No feedback added.'}</p>}</div>}
-      {(!own||row.allowResubmission)&&<DataForm key={own?._id||'submit'} fields={[text('body','Response or code',false),f('attachment','Attachment','attachment')]} row={own} label={own?'Resubmit assignment':'Submit assignment'} onSubmit={async data=>{await api(path,'POST',data);invalidate()}}/>}
-    </>:<>{q.data?.items.length?<List items={q.data.items} onSelect={setSelected}/>:<Empty title="No submissions yet"/>}{selected&&<><div className="detail-text"><strong>{nameOf(selected.student)}</strong><p>{selected.body}</p>{selected.attachment&&<a href={selected.attachment} target="_blank" rel="noreferrer">Open attachment</a>}</div><DataForm key={selected._id} fields={[numeric('marks','Marks out of '+row.maximum),text('feedback','Feedback',false)]} row={selected} label="Save grade" onCancel={()=>setSelected(undefined)} onSubmit={async data=>{await api(path+'/'+selected._id,'PATCH',data);setSelected(undefined);invalidate()}}/></>}</>}
+      {!own && !q.data?.started && <Button onClick={async()=>{try{await api('/assignments/'+row._id+'/work','PUT',{});invalidate()}catch(error){message(error)}}}>Start assignment</Button>}
+      {(q.data?.started&&!own||own&&row.allowResubmission)&&<DataForm key={own?._id||'submit'} fields={[text('body','Response or code',false),f('attachment','Attachment','attachment')]} row={own} label={own?'Resubmit assignment':'Submit assignment'} onSubmit={async data=>{await api(path,'POST',data);invalidate()}}/>}
+    </>:<>{q.data?.items.length?<List items={q.data.items} onSelect={setSelected}/>:<Empty title="No submissions yet"/>}{selected&&<><div className="detail-text"><strong>{nameOf(selected.student)}</strong><p>{selected.body}</p>{selected.attachment&&<a href={selected.attachment} target="_blank" rel="noreferrer">Open attachment</a>}</div>
+      {selected.status==='submitted'&&<Button variant="outline" onClick={async()=>{try{const updated=await api<Row>(path+'/'+selected._id,'PATCH',{review:true});setSelected({...selected,status:updated.status});invalidate()}catch(error){message(error)}}}>Mark under review</Button>}
+      <DataForm key={selected._id} fields={[numeric('marks','Marks out of '+row.maximum),text('feedback','Feedback',false)]} row={selected} label="Save grade" onCancel={()=>setSelected(undefined)} onSubmit={async data=>{await api(path+'/'+selected._id,'PATCH',data);setSelected(undefined);invalidate()}}/></>}</>}
   </section>
 }
 function ExamAttempt({row}:{row:Row}){
@@ -93,6 +116,9 @@ function ExamAttempt({row}:{row:Row}){
   const [now,setNow]=useState(Date.now())
   const [busy,setBusy]=useState(false)
   const [dirty,setDirty]=useState(false)
+  const [question,setQuestion]=useState(0)
+  const [flagged,setFlagged]=useState<string[]>([])
+  const [confirm,setConfirm]=useState(false)
   const ending=useRef(false)
   const attempt=q.data
   const expires=attempt?.expires?new Date(attempt.expires).getTime():0
@@ -106,8 +132,8 @@ function ExamAttempt({row}:{row:Row}){
     catch(err){message(err)}finally{setBusy(false)}
   }
   useEffect(()=>{
-    if(attempt?.status==='inProgress'&&remaining===0&&!ending.current){ending.current=true;void update(true)}
-  },[attempt?.status,remaining])
+    if(attempt?.status==='inProgress'&&remaining===0&&!ending.current&&!busy){ending.current=true;void update(true)}
+  },[attempt?.status,remaining,busy])
   useEffect(()=>{
     if(!dirty||busy||attempt?.status!=='inProgress'||remaining===0)return
     const timer=setTimeout(()=>{void update(false,true)},1400)
@@ -116,11 +142,44 @@ function ExamAttempt({row}:{row:Row}){
   if(q.error)return <Failure error={q.error}/>
   if(q.isLoading)return <Skeleton rows={2}/>
   if(!attempt)return <div className="workflow"><Button disabled={!canStart||busy} onClick={async()=>{setBusy(true);try{queryClient.setQueryData([base,'attempt'],await api(base+'/start','POST',{}))}catch(err){message(err)}finally{setBusy(false)}}}><Play size={16}/> Start exam ({row.duration} min)</Button>{!canStart&&<p>The exam is outside its available window.</p>}</div>
-  if(attempt.status!=='inProgress')return <section className="workflow"><h4>{attempt.score!==undefined?'Result · '+attempt.score+' / '+attempt.maximum:'Exam submitted'}</h4>{attempt.score===undefined?<p>Your results will appear here after publication.</p>:attempt.questions?.map((item:Row)=><div className="detail-text" key={item._id}><strong>{item.prompt}</strong><p>Your answer · {(attempt.answers?.[item._id]||[]).join(', ')||'—'}</p>{item.answer?.length>0&&<p>Correct answer · {item.answer.join(', ')}</p>}</div>)}</section>
-  return <section className="workflow">
-    <div className="workflow-head"><h4>Exam in progress</h4><Badge tone={remaining<60?'red':'primary'}><Clock3 size={14}/> {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')}</Badge></div>
-    {attempt.questions.map((item:Row,index:number)=><fieldset key={item._id} className="question-card"><legend>{index+1}. {item.prompt} <small>({item.points} pts)</small></legend>{item.options?.length?item.options.map((option:string)=><label key={option} className="check-field"><input type={item.kind==='multiple'?'checkbox':'radio'} name={item._id} checked={answers[item._id]?.includes(option)||false} onChange={event=>{setDirty(true);setAnswers(old=>({...old,[item._id]:item.kind==='multiple'?(event.target.checked?[...(old[item._id]||[]),option]:(old[item._id]||[]).filter(answer=>answer!==option)):[option]}))}}/>{option}</label>):<textarea rows={3} aria-label={'Answer '+(index+1)} value={answers[item._id]?.[0]||''} onChange={event=>{setDirty(true);setAnswers(old=>({...old,[item._id]:event.target.value?[event.target.value]:[]}))}}/>}</fieldset>)}
-    <div className="inline-actions"><Button variant="outline" disabled={busy} onClick={()=>update(false)}>Save answers</Button><Button disabled={busy} onClick={()=>{if(window.confirm('Submit your exam now?'))update(true)}}><Send size={16}/> Submit exam</Button></div>
+  if(attempt.status!=='inProgress')return <section className="workflow">
+    <div className="workflow-head"><h4>{attempt.score!==undefined?'Result · '+attempt.score+' / '+attempt.maximum:'Exam submitted'}</h4>
+      {attempt.score!==undefined&&<Button variant="outline" size="small" onClick={()=>download(base+'/marksheet','marksheet.pdf').catch(message)}><ArrowDownToLine size={15}/> Marksheet</Button>}</div>
+    {attempt.score===undefined?<p>Your results will appear here after publication.</p>:attempt.questions?.map((item:Row)=><div className="detail-text" key={item._id}><strong>{item.prompt}</strong><p>Your answer · {(attempt.answers?.[item._id]||[]).join(', ')||'—'}</p>{item.answer?.length>0&&<p>Correct answer · {item.answer.join(', ')}</p>}</div>)}
+  </section>
+  const questions=attempt.questions as Row[]
+  const item=questions[question]
+  const answered=questions.filter(entry=>answers[entry._id]?.some(value=>value.trim())).length
+  const disabled=busy||remaining===0
+  const toggleFlag=()=>setFlagged(items=>items.includes(item._id)?items.filter(id=>id!==item._id):[...items,item._id])
+  return <section className="workflow focus-exam">
+    <div className="workflow-head"><h4>Exam in progress</h4><span className={'exam-clock'+(remaining<60?' text-danger':'')} aria-label="Time remaining">
+      <Clock3 size={17}/> {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')}</span></div>
+    <div className="progress-block"><span>{answered} of {questions.length} answered</span><progress value={answered} max={questions.length} aria-label="Questions answered"/></div>
+    <nav className="question-navigation" aria-label="Questions">{questions.map((entry,index)=><Button key={entry._id} variant={index===question?'primary':'outline'} size="small"
+      aria-current={index===question?'step':undefined} aria-label={'Question '+(index+1)+(answers[entry._id]?.length?', answered':'')+(flagged.includes(entry._id)?', marked for review':'')}
+      onClick={()=>setQuestion(index)}>{index+1}{flagged.includes(entry._id)&&<Flag size={12}/>}</Button>)}</nav>
+    <fieldset key={item._id} className="question-card" disabled={disabled}>
+      <legend>{question+1}. {item.prompt} <small>({item.points} pts)</small></legend>
+      {item.options?.length?item.options.map((option:string)=><label key={option} className="check-field">
+        <input type={item.kind==='multiple'?'checkbox':'radio'} name={item._id} checked={answers[item._id]?.includes(option)||false} onChange={event=>{
+          setDirty(true);setAnswers(old=>({...old,[item._id]:item.kind==='multiple'?(event.target.checked?[...(old[item._id]||[]),option]:(old[item._id]||[]).filter(answer=>answer!==option)):[option]}))
+        }}/>{option}</label>):<textarea rows={5} aria-label={'Answer '+(question+1)} value={answers[item._id]?.[0]||''} onChange={event=>{
+          setDirty(true);setAnswers(old=>({...old,[item._id]:event.target.value?[event.target.value]:[]}))
+        }}/>}
+    </fieldset>
+    <div className="inline-actions question-controls">
+      <Button variant="outline" size="small" disabled={question===0} onClick={()=>setQuestion(question-1)}><ArrowLeft size={15}/> Previous</Button>
+      <Button variant="outline" size="small" aria-pressed={flagged.includes(item._id)} onClick={toggleFlag}><Flag size={14}/> {flagged.includes(item._id)?'Remove review mark':'Mark for review'}</Button>
+      <Button variant="outline" size="small" disabled={question===questions.length-1} onClick={()=>setQuestion(question+1)}>Next <ArrowRight size={15}/></Button>
+    </div>
+    {confirm?<div className="exam-confirm"><p>{questions.length-answered} unanswered · {flagged.length} marked for review</p><div className="inline-actions">
+      <Button variant="outline" onClick={()=>setConfirm(false)}>Back to exam</Button>
+      <Button disabled={disabled} onClick={()=>update(true)}><Send size={16}/> Confirm submission</Button>
+    </div></div>:<div className="inline-actions exam-confirm">
+      <Button variant="outline" disabled={disabled} onClick={()=>update(false)}>Save answers</Button>
+      <Button disabled={disabled} onClick={()=>setConfirm(true)}><Send size={16}/> Submit exam</Button>
+    </div>}
   </section>
 }
 function ExamResults({row}:{row:Row}){
@@ -129,6 +188,9 @@ function ExamResults({row}:{row:Row}){
   const [selected,setSelected]=useState<Row>()
   if(row.status==='draft')return <div className="workflow"><p>Publish the exam from Edit when it is ready to schedule.</p></div>
   const manual=selected?.questions?.filter((item:Row)=>['short','practical','coding'].includes(item.kind)&&selected.answers?.[item._id]?.length)||[]
+  const distribution=['0–24%','25–49%','50–74%','75–100%'].map(range=>({range,students:0}))
+  const graded=(q.data?.items||[]).filter(item=>item.status==='graded'&&item.maximum>0)
+  for(const item of graded)distribution[Math.min(3,Math.max(0,Math.floor(4*item.score/item.maximum)))].students++
   const exportRows=()=>{
     const rows=(q.data?.items||[]).map(item=>[nameOf(item.student),item.score,item.maximum,item.status].map(value=>{
       const text=String(value??'')
@@ -138,6 +200,12 @@ function ExamResults({row}:{row:Row}){
     const link=document.createElement('a');link.href=href;link.download='exam-results.csv';link.click();setTimeout(()=>URL.revokeObjectURL(href),1000)
   }
   return <section className="workflow"><div className="workflow-head"><h4>Exam attempts</h4><div className="inline-actions">{Boolean(q.data?.items.length)&&<Button size="small" variant="outline" onClick={exportRows}><ArrowDownToLine size={15}/> CSV</Button>}{row.status==='published'&&new Date(row.closes)<new Date()&&<Button size="small" onClick={()=>post('/exams/'+row._id+'/publish-results')}>Publish results</Button>}</div></div>
+    {graded.length>0&&<div className="results-chart"><h4>Score distribution</h4><p>{graded.length} graded attempts in this view</p>
+      <ResponsiveContainer width="100%" height={168}><BarChart data={distribution} aria-label="Graded attempt score distribution">
+        <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="var(--line)"/><XAxis dataKey="range" tickLine={false} axisLine={false}/>
+        <YAxis allowDecimals={false} width={28} tickLine={false} axisLine={false}/><Tooltip/>
+        <Bar dataKey="students" fill="var(--primary)" maxBarSize={54} radius={[7,7,0,0]} isAnimationActive={false}/>
+      </BarChart></ResponsiveContainer></div>}
     {q.error?<Failure error={q.error}/>:q.isLoading?<Skeleton rows={2}/>:q.data?.items.length?<List items={q.data.items} onSelect={setSelected}/>:<Empty title="No submitted attempts yet"/>}
     {selected&&<div className="detail-text"><strong>{nameOf(selected.student)} · {selected.score} / {selected.maximum}</strong>{manual.map((item:Row)=><p key={item._id}>{item.prompt}<br/>{selected.answers?.[item._id]?.join(', ')}</p>)}
     {manual.length>0&&row.status==='published'&&<DataForm key={selected._id} fields={manual.map((item:Row)=>numeric(item._id,item.prompt+' (max '+item.points+')',selected.manual?.[item._id]||0))} label="Save evaluation" onCancel={()=>setSelected(undefined)} onSubmit={async values=>{await api(path+'/'+selected._id,'PATCH',values);setSelected(undefined);invalidate()}}/>}</div>}

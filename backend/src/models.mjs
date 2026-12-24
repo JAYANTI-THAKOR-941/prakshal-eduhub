@@ -28,13 +28,18 @@ export const Course = build('Course', {
   fee: num(100000000), status: state(['draft', 'published', 'archived']),
 }, [[{ branch: 1, code: 1 }, { unique: true }]])
 export const Curriculum = build('Curriculum', {
-  course: ref('Course'), parent: ref('Curriculum', false), type: { ...state(['Module','Chapter','Topic','Lesson','Practical','Assignment','Quiz']), required: true },
+  course: ref('Course'), parent: ref('Curriculum', false), type: { ...state(['Module','Chapter','Topic','Lesson','Practical','Assignment','Quiz','Subject','Assessment']), required: true },
   title: str(150, true), order: num(100000), minutes: num(6000), body: str(80000), videoUrl: str(2048), materialUrl: str(2048),
   status: state(['draft', 'published', 'archived']),
 }, [[{ branch: 1, course: 1, parent: 1, order: 1 }, {}]])
+export const CurriculumRevision = build('CurriculumRevision', {
+  item: ref('Curriculum'), editor: ref('User'), previous: { type: Schema.Types.Mixed, required: true },
+}, [[{ branch: 1, item: 1, createdAt: -1 }, {}]])
 export const Batch = build('Batch', {
   title: str(150, true), code: str(40, true), course: ref('Course'), faculty: ref('User'),
   start: { type: Date, required: true }, end: { type: Date, required: true }, timing: str(100), classroom: str(100), status: state(['active','upcoming','completed','archived']),
+  capacity: { type: Number, min: 1, max: 1000 },
+  attendanceRevision: { type: Number, select: false }, enrollmentRevision: { type: Number, select: false },
 }, [[{ branch: 1, code: 1 }, { unique: true }], [{ branch: 1, faculty: 1 }, {}]])
 export const Enrollment = build('Enrollment', {
   student: ref('User'), batch: ref('Batch'), course: ref('Course'), date: { type: Date, default: Date.now },
@@ -43,7 +48,11 @@ export const Enrollment = build('Enrollment', {
 export const Attendance = build('Attendance', {
   student: ref('User'), batch: ref('Batch'), course: ref('Course'), faculty: ref('User'), day: str(10, true),
   status: state(['present','absent','late','leave']), note: str(300),
-}, [[{ batch: 1, student: 1, day: 1 }, { unique: true }], [{ branch: 1, day: 1 }, {}]])
+}, [[{ batch: 1, student: 1, day: 1 }, { unique: true }], [{ branch: 1, day: 1 }, {}], [{ branch: 1, batch: 1, day: 1 }, {}]])
+export const AttendanceDay = build('AttendanceDay', {
+  batch: ref('Batch'), day: str(10, true),
+  status: state(['holiday','cancelled']), note: str(300),
+}, [[{ branch: 1, batch: 1, day: 1 }, { unique: true }]])
 export const FacultyMark = build('FacultyMark',{
   faculty:ref('User'),day:str(10,true),status:state(['present','absent','late','leave']),note:str(300),
 },[[{branch:1,faculty:1,day:1},{unique:true}]])
@@ -63,7 +72,10 @@ export const Assignment = build('Assignment', {
 })
 export const Submission = build('Submission', {
   assignment: ref('Assignment'), student: ref('User'), course: ref('Course'), batch: ref('Batch'),
-  body: str(50000), attachment: str(2048), late: Boolean, marks: num(10000), feedback: str(4000), status: state(['submitted','graded']),
+  body: str(50000), attachment: str(2048), late: Boolean, marks: num(10000), feedback: str(4000), status: state(['submitted','inReview','graded']),
+}, [[{ assignment: 1, student: 1 }, { unique: true }]])
+export const AssignmentWork = build('AssignmentWork', {
+  assignment: ref('Assignment'), student: ref('User'),
 }, [[{ assignment: 1, student: 1 }, { unique: true }]])
 const questionTypes = ['single','boolean','multiple','blank','short','practical','coding']
 export const Question = build('Question', {
