@@ -61,5 +61,5 @@ The attendance register shows day, week, or month views in campus time. Authoriz
 
 Use the [API reference](docs/API.md) for route details and the [implementation checklist](IMPLEMENTATION.md) for tested coverage and remaining work. Files under `backend/scripts` handle demo seeding and administrator provisioning.
 
-The official logo and favicon are from the [Prakshal IT Academy Gandhinagar site](https://prakshalgandhinagar.com/). Set `VITE_BRAND_LOGO` in the frontend build environment to supply another approved logo. See the [artwork notes](docs/ARTWORK.md) for the dashboard image and generation prompt.
+The interface uses a geometric EduHub mark and wordmark. To use the original academy logo, set `VITE_BRAND_LOGO=/prakshal-logo.png` at build time. The [artwork notes](docs/ARTWORK.md) list image sources and generation prompts.
 

@@ -29,7 +29,7 @@ export function Avatar({name,photo,tone=0}:{name:string;photo?:string;tone?:numb
 }
 export function Badge({children,tone}:{children:ReactNode;tone?:string}) {
   const status=String(children).toLowerCase()
-  const color=tone??(['active','present','published','graded','approved','completed','valid','results'].includes(status)?'green':['draft','leave','archived','withdrawn'].includes(status)?'neutral':['absent','revoked','returned'].includes(status)?'red':['upcoming','late','pending','review','important'].includes(status)?'amber':'primary')
+  const color=tone??(['active','present','published','graded','approved','completed','valid','results'].includes(status)?'green':['draft','leave','archived','withdrawn','inactive'].includes(status)?'neutral':['absent','revoked','returned'].includes(status)?'red':['upcoming','late','pending','review','important'].includes(status)?'amber':'primary')
   return <span className={'badge badge-'+color}>{typeof children==='string'?readable(children):children}</span>
 }
 export function PageTitle({title,description,children}:{title:string;description?:string;children?:ReactNode}) {

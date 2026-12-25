@@ -16,7 +16,7 @@ export function LabEditor({language,value,onChange}:{language:string;value:strin
     if(!container.current)return
     const editor=monaco.editor.create(container.current,{
       value,language,theme:'vs-dark',ariaLabel:'Lab source editor',automaticLayout:true,
-      minimap:{enabled:false},fontSize:13,wordWrap:'on',scrollBeyondLastLine:false,fontFamily:'Consolas, monospace',
+      minimap:{enabled:false},fontSize:13,wordWrap:'on',scrollBeyondLastLine:false,fontFamily:'"JetBrains Mono Variable", monospace',
     })
     instance.current=editor
     const listener=editor.onDidChangeModelContent(()=>change.current(editor.getValue()))

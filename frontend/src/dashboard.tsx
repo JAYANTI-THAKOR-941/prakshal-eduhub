@@ -4,8 +4,10 @@ import { useQuery } from '@tanstack/react-query'
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'framer-motion'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { toast } from 'sonner'
-import { ArrowDownToLine, ArrowRight, ArrowUpRight, BookOpen, CalendarCheck2, CalendarDays, ClipboardCheck, GraduationCap, Layers3, Plus, Users, Wallet, Zap, type LucideIcon } from 'lucide-react'
+import { ChevronDown, ArrowDownToLine, ArrowRight, ArrowUpRight, BookOpen, CalendarCheck2, CalendarDays, ClipboardCheck, GraduationCap, Layers3, Plus, Users, Wallet, Zap, type LucideIcon } from 'lucide-react'
 import { api, admin, canAdmit, canFinance, currency, dateLabel, download, fmt, isoToday, nameOf, readable, searchParams, type Page, type Row, type Role } from './api'
+import { Poster } from './identity'
+import { CourseArt } from './course-art'
 import { useSession } from './session'
 import { Avatar, Badge, Button, Empty, Failure, PageTitle, Skeleton } from './ui'
 
@@ -23,7 +25,7 @@ function MetricFigure({ value }: { value: string }) {
   const reduce = useReducedMotion()
   const match = value.match(/^(₹)?([\d,]+(?:\.\d+)?)(%| h)?$/)
   const target = match ? Number(match[2].replaceAll(',','')) : 0
-  const amount = useMotionValue(target)
+  const amount = useMotionValue(reduce?target:0)
   const display = useTransform(amount, input => {
     if (!match) return value
     const digits = match[2].includes('.') ? 1 : 0
@@ -32,7 +34,7 @@ function MetricFigure({ value }: { value: string }) {
   })
   useEffect(() => {
     if (reduce) { amount.set(target); return }
-    const animation = animate(amount,target,{ duration:.4, ease:'easeOut' })
+    const animation = animate(amount,target,{ duration:.68, ease:'easeOut' })
     return () => animation.stop()
   }, [amount,reduce,target])
   return <strong><span className="sr-only">{value}</span><motion.span aria-hidden="true">{display}</motion.span></strong>
@@ -50,7 +52,7 @@ function metricsFor(role: Role, data: DashboardData): Metric[] {
   const students = { label: 'Total students', value: count('students'), hint: count('activeStudents') + ' active accounts', icon: Users, href: '/students' }
   const batches = { label: 'Active batches', value: count('batches'), hint: count('upcomingBatches') + ' upcoming', icon: Layers3, href: '/batches', tone: 'secondary' }
   const attendance = { label: 'Attendance today', value: percentage(m.attendance), hint: count('present') + ' of ' + count('marked') + ' attended', icon: CalendarCheck2, href: '/attendance' }
-  const fees = { label: 'Fee collection', value: currency(m.collection ?? 0), hint: 'Payments in selected period', icon: Wallet, href: '/fees', tone: 'warning' }
+  const fees = { label: 'Fee collection', value: currency(m.collection ?? 0), hint: 'Last ' + data.windowDays + ' days', icon: Wallet, href: '/fees', tone: 'warning' }
   const course = { label: 'Published courses', value: count('courses'), hint: 'Available courses', icon: BookOpen, href: '/courses' }
   if (role === 'faculty') return [
     { label: 'Logged today', value: hours(data.recordedTodayMinutes), hint: hours(data.lectureMinutes) + ' in selected period', icon: BookOpen, href: '/lectures' },
@@ -58,9 +60,9 @@ function metricsFor(role: Role, data: DashboardData): Metric[] {
     { label: 'Pending evaluations', value: count('pendingReviews'), hint: 'Submitted work awaiting a grade', icon: ClipboardCheck, href: '/assignments', tone: 'warning' },
   ]
   if (role === 'student') return [
-    { ...course, label: 'My courses', hint: 'Published enrolled courses' },
+    { ...course, label: 'My courses', hint: 'Enrolled courses' },
     { ...attendance, label: 'My attendance', hint: 'Across all recorded classes', value: percentage(m.attendanceOverall) },
-    { label: 'Upcoming assignments', value: count('assignments'), hint: 'Published with upcoming deadlines', icon: ClipboardCheck, href: '/assignments', tone: 'warning' },
+    { label: 'Assignments due', value: count('assignments'), hint: 'Upcoming deadlines', icon: ClipboardCheck, href: '/assignments', tone: 'warning' },
     { label: 'Learning XP', value: count('xp'), hint: count('streak') + '-day learning streak', icon: Zap, href: '/achievements', tone: 'secondary' },
   ]
   if (role === 'accountant') return [fees, { ...fees, label: 'Total billed', value: currency(m.billed ?? 0), hint: 'After discounts' },
@@ -72,31 +74,37 @@ function metricsFor(role: Role, data: DashboardData): Metric[] {
 function Panel({ title, detail, action, className = '', children }: {
   title: string; detail?: string; action?: ReactNode; className?: string; children: ReactNode
 }) {
-  return <section className={'panel ' + className}><div className="panel-heading"><div><h2>{title}</h2>{detail && <p>{detail}</p>}</div>{action}</div>{children}</section>
+  const reduced=useReducedMotion()
+  return <motion.section initial={reduced?false:{opacity:0,y:10}} whileInView={{opacity:1,y:0}} viewport={{once:true}} transition={{duration:.3}} className={'panel ' + className}><div className="panel-heading"><div><h2>{title}</h2>{detail && <p>{detail}</p>}</div>{action}</div>{children}</motion.section>
 }
 const action = (label: string, path: string) => <Link className="plain-link" to={path}>{label} <ArrowRight size={15}/></Link>
 
 function Trend({ data, admission, onlyAdmissions = false, className = 'wide-panel' }: { data: DashboardData; admission: boolean; onlyAdmissions?: boolean; className?: string }) {
-  const [category, setCategory] = useState(onlyAdmissions ? 'admissions' : 'attendance')
+  const [category, setCategory] = useState(onlyAdmissions ? 'admissions' : admission ? 'counts' : 'attendance')
   const reduced = useReducedMotion()
   const counts = data.trend.map(row => ({ ...row, rate: row.marked ? Math.round(100 * row.attendance / row.marked) : null }))
   const admissions = category === 'admissions'
-  return <Panel title={admissions ? 'Admissions trend' : 'Attendance trend'} detail={admissions ? 'New students by admission date' : 'Attendance rate on days with marks'}
-    className={'chart-panel ' + className} action={admission && !onlyAdmissions && <div className="segmented">
-      <button aria-pressed={!admissions} className={!admissions ? 'selected' : ''} onClick={() => setCategory('attendance')}>Attendance</button>
-      <button aria-pressed={admissions} className={admissions ? 'selected' : ''} onClick={() => setCategory('admissions')}>Admissions</button>
-    </div>}>
+  const totals = category==='counts'
+  return <Panel title={admissions ? 'Admissions trend' : totals ? 'Attendance overview' : 'Attendance rate'}
+    detail={admissions ? 'New students by admission date' : totals ? undefined : 'Present or late as a percentage of recorded marks'}
+    className={'chart-panel ' + className} action={admission && !onlyAdmissions && <select className="chart-mode" value={category}
+      aria-label="Trend measure" onChange={e=>setCategory(e.target.value)}>
+      <option value="counts">Attendance</option><option value="attendance">Attendance rate</option><option value="admissions">Admissions</option>
+    </select>}>
+    {totals&&<div className="plot-key"><span>Present & late</span><span>Total marked</span></div>}
     <div className="chart-area"><ResponsiveContainer width="100%" height="100%">
-      <AreaChart data={counts} margin={{ top: 10, right: 15, left: -9, bottom: 4 }} aria-label={admissions ? 'Daily admissions' : 'Daily attendance rate'}>
-        <defs><linearGradient id="aurora-trend" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#80b06c" stopOpacity={.42}/><stop offset="100%" stopColor="#e3efd8" stopOpacity={.08}/></linearGradient></defs>
+      <AreaChart data={counts} margin={{ top: 14, right: 26, left: -8, bottom: 10 }} aria-label={admissions ? 'Daily admissions' : totals?'Attendance counts':'Daily attendance rate'}>
         <CartesianGrid strokeDasharray="4 5" stroke="var(--line)" vertical={false}/>
-        <XAxis dataKey="date" tickFormatter={dateLabel} minTickGap={17} tickLine={false} axisLine={false} tick={{ fill: '#4d6755', fontSize: 11 }} tickMargin={9}/>
-        <YAxis tickLine={false} axisLine={false} allowDecimals={false} domain={admissions ? [0, 'auto'] : [0, 100]}
-          tickFormatter={value => admissions ? String(value) : value + '%'} tick={{ fill: '#4d6755', fontSize: 11 }}/>
-        <Tooltip labelFormatter={date => dateLabel(String(date))} formatter={value => [admissions ? value : value + '%', admissions ? 'Admissions' : 'Attendance']}
-          contentStyle={{ border: '1px solid var(--line)', borderRadius: 12, fontSize: 12 }}/>
-        <Area type="monotone" dataKey={admissions ? 'admissions' : 'rate'} stroke="var(--primary)" fill="url(#aurora-trend)" strokeWidth={2.5}
-          isAnimationActive={!reduced} animationDuration={380} dot={data.trend.length <= 7}/>
+        <XAxis dataKey="date" tickFormatter={dateLabel} minTickGap={17} tickLine={false} axisLine={false} tick={{ fill: '#5c6661', fontSize: 11 }} tickMargin={9}/>
+        <YAxis tickLine={false} axisLine={false} allowDecimals={false} domain={admissions||totals ? [0, 'auto'] : [0, 100]}
+          tickFormatter={value => admissions||totals ? String(value) : value + '%'} tick={{ fill: '#5c6661', fontSize: 11 }}/>
+        <Tooltip labelFormatter={date => dateLabel(String(date))} formatter={(value,name) => [admissions||totals ? value : value + '%', String(name)]}
+          contentStyle={{ border: '1px solid var(--line)', borderRadius: 5, fontSize: 12 }}/>
+        {totals&&<Area name="Total marked" type="monotone" dataKey="marked" stroke="var(--secondary)" fill="var(--secondary)" fillOpacity={.055}
+          strokeWidth={2.5} isAnimationActive={!reduced} animationDuration={550} dot={false}/>}
+        <Area type="monotone" name={admissions?'Admissions':totals?'Present & late':'Attendance'} dataKey={admissions ? 'admissions' : totals?'attendance':'rate'}
+          stroke="var(--primary)" fill="var(--primary)" fillOpacity={.075} strokeWidth={2.75} isAnimationActive={!reduced} animationDuration={550}
+          dot={data.trend.length<=7?{r:4,fill:'white',strokeWidth:2}:false}/>
       </AreaChart>
     </ResponsiveContainer></div>
   </Panel>
@@ -105,14 +113,16 @@ function Trend({ data, admission, onlyAdmissions = false, className = 'wide-pane
 function Agenda({ data, canMark, className = '' }: { data: DashboardData; canMark: boolean; className?: string }) {
   const rows = data.agenda.length ? data.agenda : data.nextClasses
   const agendaToday = data.agenda.length > 0
-  return <Panel title={agendaToday ? 'Today’s schedule' : 'Next classes'} detail={!agendaToday ? 'No classes on today’s timetable' : undefined}
-    action={action('Calendar', '/calendar')} className={className}>
+  return <Panel title={agendaToday ? 'Today’s schedule' : 'Upcoming classes'}
+    action={action('Calendar', '/calendar')} className={'agenda-panel '+className}>
     {rows.length ? <ol className="agenda-list">{rows.map(row => {
       const now = Date.now()
       const state = Date.parse(row.closes) <= now ? 'Ended' : Date.parse(row.starts) <= now ? 'Live' : 'Upcoming'
-      return <li key={row._id}><time dateTime={row.starts}>{time(row.starts)}{!agendaToday && <small>{dateLabel(row.starts)}</small>}</time>
-        <Link className="schedule-title" to={'/timetable?id=' + row._id}><strong>{row.title}</strong>
-          <small>{[nameOf(row.batch), row.classroom].filter(Boolean).join(' · ')} <Badge tone={state === 'Live' ? 'green' : 'neutral'}>{state}</Badge></small>
+      return <li key={row._id}><CourseArt subject={row.title}/>
+        <Link className="schedule-title" to={'/timetable?id=' + row._id} title={[row.title,nameOf(row.batch)].filter(Boolean).join(' · ')}>
+          <strong>{row.title}</strong>
+          <small><time dateTime={row.starts}>{!agendaToday && dateLabel(row.starts)+' · '}{time(row.starts)}</time>{row.classroom&&' · '+row.classroom}</small>
+          {agendaToday&&<small>{nameOf(row.batch)} <Badge tone={state === 'Live' ? 'green' : 'neutral'}>{state}</Badge></small>}
         </Link>
         {canMark && agendaToday && row.batch ? <Button asChild variant="outline" size="small"><Link to={'/attendance?mark=1&batch=' + row.batch._id}>Mark attendance</Link></Button> : <ArrowRight size={16} aria-hidden/>}
       </li>
@@ -138,15 +148,15 @@ function Completion({ value, interns, faculty }: { value: number | null; interns
 
 function Finance({ data, className }: { data: DashboardData; className?: string }) {
   const reduced = useReducedMotion()
-  const totals = [{ name: 'Received', amount: data.metrics.paid ?? 0, fill: '#226d44' }, { name: 'Outstanding', amount: data.metrics.pending ?? 0, fill: '#9bae70' }]
+  const totals = [{ name: 'Received', amount: data.metrics.paid ?? 0, fill: '#226d44' }, { name: 'Outstanding', amount: data.metrics.pending ?? 0, fill: '#a2ce1c' }]
   return <Panel title="Fee ledger" detail="Branch balance after discounts" className={className} action={action('Fees', '/fees')}>
     <div className="finance-key">{totals.map(item => <span key={item.name}><small>{item.name}</small><strong>{currency(item.amount)}</strong></span>)}</div>
     <div className="chart-area"><ResponsiveContainer width="100%" height="100%"><BarChart data={totals} margin={{ top: 4, right: 12, left: 10, bottom: 0 }} aria-label="Received and outstanding fees">
       <CartesianGrid stroke="var(--line)" vertical={false} strokeDasharray="4 5"/>
-      <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#4d6755', fontSize: 11 }}/>
-      <YAxis width={62} tickLine={false} axisLine={false} tick={{ fill: '#4d6755', fontSize: 10 }} tickFormatter={value => new Intl.NumberFormat('en-IN',{notation:'compact'}).format(value)}/>
+      <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#5c6661', fontSize: 11 }}/>
+      <YAxis width={62} tickLine={false} axisLine={false} tick={{ fill: '#5c6661', fontSize: 10 }} tickFormatter={value => new Intl.NumberFormat('en-IN',{notation:'compact'}).format(value)}/>
       <Tooltip formatter={value => [currency(Number(value)), 'Amount']}/>
-      <Bar dataKey="amount" radius={[8,8,0,0]} maxBarSize={74} isAnimationActive={!reduced} animationDuration={380}>
+      <Bar dataKey="amount" radius={[2,2,0,0]} maxBarSize={74} isAnimationActive={!reduced} animationDuration={380}>
         {totals.map(item => <Cell key={item.name} fill={item.fill}/>)}
       </Bar>
     </BarChart></ResponsiveContainer></div>
@@ -180,10 +190,10 @@ function Teaching({ data, className }: { data: DashboardData; className?: string
 }
 
 function CourseJourney({ courses }: { courses: CourseProgress[] }) {
-  return <Panel title="Continue learning" className="wide-panel" action={action('My courses', '/courses')}>
+  return <Panel title="Continue learning" className="wide-panel journey-panel" action={action('My courses', '/courses')}>
     {courses.length ? <ul className="journey-list">{courses.slice(0,3).map(course=><li key={course._id}>
       <Link className="journey-row" to={'/knowledge?'+searchParams({course:course._id,id:course.next})}>
-        <span className="feature-icon tone-primary"><BookOpen size={18}/></span>
+        <span className="feature-icon tone-primary"><BookOpen size={20}/></span>
         <div><strong>{course.title}</strong><small>{course.total?course.completed+' of '+course.total+' activities complete':'No published activities'}</small>
           {course.total>0&&<progress value={course.completed} max={course.total} aria-label={course.title+' progress'}/>}
         </div>
@@ -196,6 +206,7 @@ function CourseJourney({ courses }: { courses: CourseProgress[] }) {
 export function Dashboard({ reports = false }: { reports?: boolean }) {
   const { user, demo } = useSession()
   const role = user.role
+  const reduced = useReducedMotion()
   const [days, setDays] = useState('7')
   const [course, setCourse] = useState('')
   const [batch, setBatch] = useState('')
@@ -217,55 +228,61 @@ export function Dashboard({ reports = false }: { reports?: boolean }) {
     : teacher ? '/lectures?new=1' : finance ? '/fees' : admissions ? '/enrollments' : '/reports'
   const shortcutLabel = student ? 'Continue learning' : teacher ? 'Add lecture log' : finance ? 'Open fee ledger' : admissions ? 'View enrollments' : 'View reports'
   return <div className={'dashboard-view dashboard-' + (student ? 'student' : teacher ? 'faculty' : finance ? 'finance' : admissions ? 'admissions' : 'admin')}>
-    <PageTitle title={title}>
-      {!reports && canAdmit(role) && <Button asChild><Link to="/students?new=1"><Plus size={16}/> Add student</Link></Button>}
-      {!reports && teacher && <Button asChild><Link to="/attendance?mark=1"><CalendarCheck2 size={16}/> Mark attendance</Link></Button>}
-      {reports && canFinance(role) && <Button variant="outline" onClick={() => download('/reports/collections','collections.csv').catch(error => toast.error(error.message))}><ArrowDownToLine size={16}/> Collection CSV</Button>}
-    </PageTitle>
+    {reports ? <PageTitle title={title}>
+      {canFinance(role) && <Button variant="outline" onClick={() => download('/reports/collections','collections.csv').catch(error => toast.error(error.message))}><ArrowDownToLine size={16}/> Collection CSV</Button>}
+    </PageTitle>:<h1 className="sr-only">{title}</h1>}
     {mayFilter && <div className="report-filters panel"><label>Course<select value={course} onChange={event => {setCourse(event.target.value);setBatch('')}}>
       <option value="">All courses</option>{courseList.data?.items.map(row => <option key={row._id} value={row._id}>{row.title}</option>)}</select></label>
       <label>Batch<select value={batch} onChange={event => setBatch(event.target.value)}><option value="">All batches</option>
         {batchList.data?.items.map(row => <option key={row._id} value={row._id}>{row.title}</option>)}</select></label></div>}
-    {!reports&&<section className="dashboard-intro" aria-label="Welcome">
-      <div>
-        <time className="dashboard-today" dateTime={today}><CalendarDays size={15}/>{dayLabel(today)}</time>
+    {!reports&&<section className={teacher?"faculty-intro":"dashboard-intro"} aria-label="Welcome">
+      {student&&resume?<CourseArt subject={resume.title} eager/>:!teacher&&<Poster/>}
+      <div className="intro-content">
+        <div>
+        <time className="dashboard-today" dateTime={today}><CalendarDays size={16}/>{dayLabel(today)}</time>
         <h2>Welcome back, {user.name.split(' ')[0]}!</h2>
         {student&&resume&&<p>{resume.title}</p>}
+        </div>
+        <div className="inline-actions">
+          {canAdmit(role) && <Button asChild variant="light"><Link to="/students?new=1"><Plus size={17}/> Add student</Link></Button>}
+          {teacher && <Button asChild variant="light"><Link to="/attendance?mark=1"><CalendarCheck2 size={17}/> Mark attendance</Link></Button>}
+          <Button asChild variant={student||finance?'light':'outline'}><Link to={shortcutPath}>{shortcutLabel}<ArrowUpRight size={16}/></Link></Button>
+        </div>
       </div>
-      <Button asChild variant="outline" size="small"><Link to={shortcutPath}>{shortcutLabel}<ArrowRight size={15}/></Link></Button>
     </section>}
-    <section className="dashboard-metrics panel" aria-label="Key figures">
+    <section className="dashboard-metrics" aria-label="Key figures">
       <div className="dashboard-metrics-heading">
         <h2>{institute?'Campus overview':student?'My progress':teacher?'Teaching overview':finance?'Finance overview':'Admissions overview'}</h2>
         <label className="date-filter"><CalendarDays size={15}/><select aria-label="Date range" value={days} onChange={event=>setDays(event.target.value)}>
           <option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option>
-        </select></label>
+        </select><ChevronDown size={14}/></label>
       </div>
-      {query.error?<Failure error={query.error} retry={query.refetch}/>:!data?<Skeleton rows={3}/>:<div className="metrics-grid">
-        {metricsFor(role,data).map(({label,value,hint,icon:Icon,href,tone})=><Link to={href} className="metric" key={label}>
-          <div className="dashboard-metric-label"><span className={'feature-icon tone-'+(tone||'primary')}><Icon size={16}/></span>
+      {query.error?<Failure error={query.error} retry={query.refetch}/>:!data?<Skeleton rows={3}/>:<motion.div className="metrics-grid" initial={reduced?false:'hidden'} animate="shown" variants={{shown:{transition:{staggerChildren:.065}}}}>
+        {metricsFor(role,data).map(({label,value,hint,icon:Icon,href,tone})=><motion.div key={label} variants={{hidden:{opacity:0,y:12},shown:{opacity:1,y:0}}} transition={{type:'spring',stiffness:270,damping:24}}
+          whileHover={reduced?undefined:{y:-3}}><Link to={href} className="metric">
+          <div className="dashboard-metric-label"><span className={'feature-icon tone-'+(tone||'primary')}><Icon size={19}/></span>
             <span className="metric-label">{label}</span><ArrowUpRight size={15} aria-hidden/>
           </div>
           <MetricFigure value={value}/><small>{hint}</small>
-        </Link>)}
-      </div>}
+        </Link></motion.div>)}
+      </motion.div>}
     </section>
     {data&&
-      <div className="dashboard-bento">
+      <div className={'dashboard-bento'+(reports?' report-grid':'')}>
         {student && <><CourseJourney courses={data.courseProgress}/><Feed title="Upcoming deadlines" rows={data.deadlines} route="/assignments" className="side-panel"/>
           <Agenda data={data} canMark={false} className="half-panel"/><Feed title="Upcoming examinations" rows={data.upcomingExams} route="/exams" className="half-panel"/>
           <Trend data={data} admission={false}/><Feed title="Announcements" rows={data.notices} route="/announcements" className="side-panel"/></>}
-        {teacher && <><Agenda data={data} canMark className="wide-panel"/><Teaching data={data} className="side-panel"/>
+        {teacher && <>{reports?<><Teaching data={data} className="wide-panel"/><Agenda data={data} canMark className="side-panel"/></>:<><Agenda data={data} canMark className="side-panel"/><Teaching data={data} className="wide-panel"/></>}
           <Trend data={data} admission={false} className="half-panel"/><Feed title="Upcoming examinations" rows={data.upcomingExams} route="/exams" className="half-panel"/>
-          <Panel title="Assigned batches" className="full-panel" action={action('All batches', '/batches')}>
-            {data.activeBatches.length ? <div className="mini-list dashboard-feed">{data.activeBatches.map(row => <Link key={row._id} to={'/batches?id=' + row._id}>
-              <span className="feature-icon tone-secondary"><Layers3 size={17}/></span><span><strong>{row.title}</strong><small>{nameOf(row.course)}{row.timing ? ' · ' + row.timing : ''}</small></span><Badge>{row.status}</Badge>
+          <Panel title="Assigned batches" className="full-panel teaching-batches" action={action('All batches', '/batches')}>
+            {data.activeBatches.length ? <div className="batch-links">{data.activeBatches.map(row => <Link key={row._id} to={'/batches?id=' + row._id}>
+              <CourseArt subject={nameOf(row.course)}/><span><strong>{row.title}</strong><small>{nameOf(row.course)}{row.timing ? ' · ' + row.timing : ''}</small></span><Badge>{row.status}</Badge>
             </Link>)}</div> : <Empty title="No batches assigned"/>}
           </Panel></>}
-        {institute && <><Trend data={data} admission/><Agenda data={data} canMark className="side-panel"/>
+        {institute && <><Trend data={data} admission/>{reports?<Finance data={data} className="side-panel"/>:<Agenda data={data} canMark className="side-panel"/>}
           <Completion value={data.metrics.completion} interns={data.metrics.internships} faculty={data.metrics.activeFaculty}/>
           <Feed title="Upcoming examinations" rows={data.upcomingExams} route="/exams"/>
-          <Finance data={data}/><Panel title="Recent administrative activity" className="half-panel" action={action('Audit history', '/audit-logs')}>
+          {reports?<Agenda data={data} canMark/>:<Finance data={data}/>}<Panel title="Recent administrative activity" className="half-panel" action={action('Audit history', '/audit-logs')}>
             {data.auditActivity.length ? <div className="mini-list dashboard-feed">{data.auditActivity.map(row => <div key={row._id}>
               <Avatar name={row.actor?.name || 'EduHub'}/><span><strong>{readable(row.action.replaceAll('.', ' ').replaceAll('-', ' '))}</strong>
                 <small>{row.actor?.name || 'EduHub'} · {dateLabel(row.createdAt)}</small></span>

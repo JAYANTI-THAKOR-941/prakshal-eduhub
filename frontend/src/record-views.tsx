@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { CourseArt } from './course-art'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, Award, CalendarDays, Clock3, ExternalLink, GraduationCap, Users } from 'lucide-react'
@@ -28,7 +30,8 @@ export function CourseCatalog({ rows, open }: RecordsViewProps) {
   ]
   return <div className="catalog-sections">{groups.filter(group => group.items.length).map(group => <section key={group.title}>
     <h2 className="section-label">{group.title}</h2>
-    <ul className="catalog-list panel">{group.items.map(row => <li className="catalog-row" key={row._id}>
+    <ul className="catalog-list">{group.items.map((row,index) => <li className="catalog-row" key={row._id}>
+      <CourseArt subject={row.title} eager={index<3}/>
       <div className="catalog-identity">
         <div className="catalog-meta">{row.code&&<span className="course-code">{row.code}</span>}{row.category&&<span>{row.category}</span>}</div>
         <h3>{row.title}</h3>
@@ -57,6 +60,7 @@ export function CourseOverview({ row }: { row: Row }) {
   const completed = new Set(progress.data?.filter(item => item.course === row._id && item.complete).map(item => item.lesson))
   const instructors = [...new Set(batches.data?.items.map(batch => nameOf(batch.faculty)).filter(Boolean))]
   return <section className="course-overview stacked">
+    <CourseArt subject={row.title} eager informative/>
     {row.description && <p>{row.description}</p>}
     <dl className="course-facts">
       <div><dt>Duration</dt><dd>{row.hours} h</dd></div>
@@ -110,7 +114,18 @@ const stages = [
 export function AssignmentBoard({ rows, open }: RecordsViewProps) {
   const reduced = useReducedMotion()
   const { user } = useSession()
-  return <div className="assignment-scroll" tabIndex={0} aria-label="Scrollable assignment board"><LayoutGroup><div className="assignment-board">
+  const [board,setBoard]=useState(user.role==='student')
+  return <>
+    {user.role!=='student'&&<div className="tabs">
+      <button aria-pressed={!board} className={!board?'tab-active':''} onClick={()=>setBoard(false)}>Review queue</button>
+      <button aria-pressed={board} className={board?'tab-active':''} onClick={()=>setBoard(true)}>Status board</button>
+    </div>}
+    {!board?<div className="review-queue">{rows.map(row=><article key={row._id}>
+      <CourseArt subject={nameOf(row.course)}/>
+      <div><small>{nameOf(row.course)}</small><h2>{row.title}</h2><p>Due {shortDate(row.due)} · {row.maximum} marks</p></div>
+      <div><Badge>{row.status}</Badge><p>{row.awaitingReview||0} awaiting grade</p></div>
+      <Button size="small" variant="outline" onClick={()=>open(row)}>View work <ArrowRight size={15}/></Button>
+    </article>)}</div>:<div className="assignment-scroll" tabIndex={0} aria-label="Scrollable assignment board"><LayoutGroup><div className="assignment-board">
     {stages.map(([stage,label]) => {
       const tasks = rows.filter(row => row.workStatus === stage)
       return <section className="assignment-lane" key={stage} data-stage={stage}>
@@ -126,7 +141,8 @@ export function AssignmentBoard({ rows, open }: RecordsViewProps) {
         {!tasks.length && <p>No assignments</p>}
       </section>
     })}
-  </div></LayoutGroup></div>
+  </div></LayoutGroup></div>}
+  </>
 }
 
 export function FeeSummary() {

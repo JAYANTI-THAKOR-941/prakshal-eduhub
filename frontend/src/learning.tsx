@@ -144,6 +144,8 @@ function Calendar(){
     <div className="panel-heading calendar-heading"><div className="inline-actions"><Button size="icon" variant="outline" aria-label={'Previous '+calendarView} onClick={()=>monthStep(-1)}><ChevronLeft size={17}/></Button><h2>{title}</h2><Button size="icon" variant="outline" aria-label={'Next '+calendarView} onClick={()=>monthStep(1)}><ChevronRight size={17}/></Button><Button size="small" variant="outline" onClick={()=>setDate(isoToday())}>Today</Button></div>
       <div className="calendar-controls"><label>View<select value={calendarView} onChange={event=>setCalendarView(event.target.value)}><option value="month">Month</option><option value="week">Week</option><option value="day">Day</option></select></label>
         <BatchSelect value={batch} onChange={setBatch} all/></div></div>
+    <div className="calendar-key">{['Class','Lecture','Batch start','Assignment','Exam'].map(kind=>
+      <span key={kind} className={'event-'+kind.toLowerCase().split(' ')[0]}>{kind}</span>)}</div>
     {range.error?<Failure error={range.error}/>:range.isLoading?<Skeleton/>:calendarView==='month'?<div className="calendar-scroll" tabIndex={0} aria-label="Scrollable monthly calendar"><div className="calendar-grid">{['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(name=><div className="calendar-day-label" key={name}>{name}</div>)}{Array.from({length:Math.ceil((offset+total)/7)*7},(_,index)=>{
       const day=index-offset+1
       const key=date.slice(0,7)+'-'+String(day).padStart(2,'0')

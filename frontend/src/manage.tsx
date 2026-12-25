@@ -19,17 +19,18 @@ function Settings(){
   const {user,demo,logout}=useSession()
   const sessions=useQuery({queryKey:['sessions'],queryFn:()=>api<Row[]>('/auth/sessions')})
   return <><PageTitle title="Settings" description="Review your account and manage signed-in devices."/>
-    <div className="dashboard-grid"><section className="panel"><div className="panel-heading"><div><h2>Profile</h2><p>Your EduHub account details</p></div><Avatar name={user.name} photo={user.photo}/></div>
-      <div className="details"><dl><div><dt>Name</dt><dd>{user.name}</dd></div><div><dt>Role</dt><dd><Badge>{roleNames[user.role]}</Badge></dd></div><div><dt>Account code</dt><dd>{user.code}</dd></div><div><dt>Email</dt><dd>{user.email}</dd></div><div><dt>Branch</dt><dd>{user.branchInfo?.name||'Gandhinagar'}</dd></div><div><dt>Phone</dt><dd>{user.phone||'—'}</dd></div></dl><Button variant="outline" onClick={()=>logout().catch(err=>toast.error(err.message))}><LogOut size={16}/> Sign out</Button></div>
+    <div className="settings-grid"><section className="panel account-details">
+      <header><Avatar name={user.name} photo={user.photo}/><div><h2>{user.name}</h2><p>{roleNames[user.role]}</p></div></header>
+      <div className="details"><dl><div><dt>Account code</dt><dd>{user.code}</dd></div><div><dt>Email</dt><dd>{user.email}</dd></div><div><dt>Branch</dt><dd>{user.branchInfo?.name||'Gandhinagar'}</dd></div><div><dt>Phone</dt><dd>{user.phone||'—'}</dd></div></dl><Button variant="outline" onClick={()=>logout().catch(err=>toast.error(err.message))}><LogOut size={16}/> Sign out</Button></div>
     {user.role==='faculty'&&<div className="dialog-body"><FacultyAttendance faculty={user._id}/></div>}</section>
     <section className="panel"><div className="panel-heading"><div><h2>Access & security</h2><p>Administrative and session controls</p></div><span className="feature-icon tone-primary"><ShieldCheck size={18}/></span></div><div className="mini-list">
       {admin(user.role)&&<><Link to="/staff"><span><strong>Staff accounts</strong><small>Provision administrators, accountants and counsellors</small></span><ArrowRight size={16}/></Link><Link to="/audit-logs"><span><strong>Audit history</strong><small>Review actions from this branch</small></span><ArrowRight size={16}/></Link></>}
       {user.role==='superAdmin'&&<Link to="/branches"><span><strong>Branches</strong><small>Manage institute campuses</small></span><ArrowRight size={16}/></Link>}
       {demo&&<div><span><strong>Demonstration workspace</strong><small>Switch roles from the account menu.</small></span></div>}
-    </div></section></div>
+    </div></section>
     <section className="panel"><div className="panel-heading"><div><h2>Active sessions</h2><p>Revoke access for sessions you no longer use.</p></div></div>
       {sessions.error?<Failure error={sessions.error}/>:sessions.isLoading?<Skeleton/>:<div className="mini-list">{sessions.data?.map(row=><div key={row._id}><span><strong>{row.current?'This session':'Browser session'}</strong><small>{shortDate(row.createdAt)} · {(row.agent||'Unknown browser').slice(0,100)}</small></span>{row.current?<Badge tone="green">Current</Badge>:<Button variant="outline" size="small" onClick={async()=>{try{await api('/auth/sessions/'+row._id,'DELETE');sessions.refetch();toast.success('Session revoked.')}catch(err){toast.error((err as Error).message)}}}>Revoke session</Button>}</div>)}</div>}
-    </section>
+    </section></div>
   </>
 }
 function Branches(){

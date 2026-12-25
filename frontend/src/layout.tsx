@@ -8,6 +8,7 @@ import { api,isoToday,queryClient,roleNames,shortDate,type Role,type Row } from 
 import { entries,nav } from './nav'
 import { useSession } from './session'
 import { Avatar,Button,Empty,Failure,Modal,cn,useMediaQuery } from './ui'
+import { Brand } from './identity'
 import { toast } from 'sonner'
 const mobilePaths: Record<Role, string[]> = {
   superAdmin: ['/students','/attendance','/reports'], branchAdmin: ['/students','/attendance','/reports'],
@@ -30,7 +31,7 @@ export function Layout(){
   const location=useLocation()
   const activeSection=nav.find(group=>group.items.some(item=>item.path===location.pathname))?.label
   const primarySection=user.role==='student'?'Learning':user.role==='accountant'?'Institute':'Academics'
-  const [openGroups,setOpenGroups]=useState<string[]>(()=>activeSection&&activeSection!==primarySection?[primarySection,activeSection]:[primarySection])
+  const [openGroups,setOpenGroups]=useState<string[]>(()=>nav.map(group=>group.label))
   const outlet=useOutlet()
   const navigate=useNavigate()
   const reduce=useReducedMotion()
@@ -38,7 +39,14 @@ export function Layout(){
   const mobileTrigger=useRef<HTMLButtonElement>(null)
   const closeTrigger=useRef<HTMLButtonElement>(null)
   const iconRail=collapsed&&!compact
-  const heading=entries.find(item=>item.path===location.pathname)?.label || 'Workspace'
+  const heading=entries.find(item=>item.path===location.pathname)?.label || ({
+    '/enrollments':'Enrollments','/questions':'Question bank','/curriculum':'Curriculum','/timetable':'Timetable',
+    '/staff':'Staff accounts','/audit-logs':'Audit history','/opportunities':'Career opportunities','/placements':'Placement records'
+  } as Record<string,string>)[location.pathname] || 'Workspace'
+  useEffect(()=>{
+    document.title=heading+' · Prakshal EduHub'
+    if(!location.hash)window.scrollTo(0,0)
+  },[location.pathname,heading])
   const notifications=useQuery({queryKey:['notifications'],queryFn:()=>api<Row[]>('/notifications'),refetchInterval:30_000})
   const branches=useQuery({queryKey:['branches'],queryFn:()=>api<Row[]>('/branches'),enabled:user.role==='superAdmin'&&branchDialog})
   const matches=useQuery({queryKey:['global-search',term.trim()],queryFn:()=>api<Row[]>('/search?q='+encodeURIComponent(term.trim())),enabled:search&&term.trim().length>=2})
@@ -88,37 +96,44 @@ export function Layout(){
     <a className="skip-link" href="#main">Skip to content</a>
     {mobile&&<button className="sidebar-scrim" aria-label="Dismiss navigation" onClick={closeMenu} tabIndex={-1}/>}
     <aside id="workspace-sidebar" className="sidebar" inert={compact&&!mobile} aria-label="Workspace sidebar">
-      <Link to="/" className="brand-link" aria-label="Prakshal IT Academy dashboard" onClick={()=>setMobile(false)}>
-        <img className="workspace-logo" src={import.meta.env.VITE_BRAND_LOGO || '/prakshal-logo.png'} alt="Prakshal IT Academy" width={900} height={169}/>
+      <Link to="/" className="brand-link" aria-label="Prakshal EduHub dashboard" onClick={()=>setMobile(false)}>
+        <Brand compact={iconRail}/>
       </Link>
-      <div className="sidebar-workspace">
-        <span className="workspace-icon"><Building2 size={17}/></span>
-        <div><strong>{user.branchInfo?.city || 'Gandhinagar'}</strong><small>Campus workspace</small></div>
-        {user.role==='superAdmin'&&!iconRail&&<Button size="icon" variant="ghost" onClick={()=>setBranchDialog(true)} aria-label="Switch branch"><ChevronDown size={15}/></Button>}
-        {compact&&<button ref={closeTrigger} type="button" className="sidebar-close" aria-label="Close navigation" onClick={closeMenu}><X size={19}/></button>}
-      </div>
+      {compact&&<button ref={closeTrigger} type="button" className="sidebar-close" aria-label="Close navigation" onClick={closeMenu}><X size={19}/></button>}
       <nav className="side-nav" aria-label="Main navigation">{nav.map((group,index)=>{
-        const items=group.items.filter(item=>item.roles.includes(user.role))
+        const items=group.items.filter(item=>item.roles.includes(user.role)&&item.path!=='/settings')
         if(!items.length)return null
         const overview=group.label==='Workspace'
         const isOpen=overview||iconRail||openGroups.includes(group.label)
-        const Icon=group.icon
+
         return <div className={cn('nav-group',overview&&'nav-overview',activeSection===group.label&&'nav-group-current')} key={group.label}>
+          {overview&&!iconRail&&<div className="nav-label">Workspace</div>}
           {!overview&&!iconRail&&<button className="nav-group-trigger" type="button" aria-expanded={isOpen} aria-controls={'nav-group-'+index}
             onClick={()=>setOpenGroups(groups=>groups.includes(group.label)?groups.filter(label=>label!==group.label):[...groups,group.label])}>
-            <Icon size={17} strokeWidth={1.75}/><span>{group.label}</span><ChevronDown size={14} className="group-chevron"/>
+            <span>{group.label}</span><ChevronDown size={14} className="group-chevron"/>
           </button>}
           <div className="nav-subgroup" id={'nav-group-'+index} hidden={!isOpen}>
             {items.map(({icon:ItemIcon,label,path})=>{
               const text=user.role==='student'&&path==='/courses'?'My courses':label
               return <NavLink key={path} to={path} end={path==='/'} className={({isActive})=>cn('nav-item',isActive&&'nav-active')} aria-label={text} title={text} onClick={()=>setMobile(false)}>
-                <ItemIcon size={17} strokeWidth={1.75}/><span>{text}</span>
+                {location.pathname===path&&<motion.i className="nav-highlight" layoutId={reduce?undefined:'selected-page'} transition={{type:'spring',stiffness:420,damping:37}}/>}
+                <ItemIcon size={18} strokeWidth={1.75}/><span>{text}</span>
               </NavLink>
             })}
           </div>
         </div>
       })}</nav>
-      <div className="sidebar-foot"><Avatar name={user.name} photo={user.photo}/><div><strong>{user.name}</strong><small>{roleNames[user.role]}</small></div><Button variant="ghost" size="icon" aria-label="Sign out" onClick={()=>logout().catch(error=>toast.error(error.message))}><LogOut size={17}/></Button></div>
+      <div className="sidebar-foot">
+        <NavLink to="/settings" title="Settings" aria-label="Settings" className={({isActive})=>cn('nav-item',isActive&&'nav-active')} onClick={()=>setMobile(false)}>
+          <Settings size={18}/><span>Settings</span>
+        </NavLink>
+        <div className="sidebar-workspace">
+          <span className="workspace-icon"><Building2 size={18}/></span>
+          <div><strong>{user.branchInfo?.city || 'Gandhinagar'}</strong><small>Campus workspace</small></div>
+          {user.role==='superAdmin'&&!iconRail&&<Button size="icon" variant="ghost" onClick={()=>setBranchDialog(true)} aria-label="Switch branch"><ChevronDown size={15}/></Button>}
+          {user.role!=='superAdmin'&&<Button variant="ghost" size="icon" aria-label="Sign out" onClick={()=>logout().catch(error=>toast.error(error.message))}><LogOut size={17}/></Button>}
+        </div>
+      </div>
     </aside>
     <div className="content-shell" inert={compact&&mobile}>
       <header className="topbar">
@@ -127,10 +142,10 @@ export function Layout(){
           <span className="crumb-divider"/><Link className="crumb-root" to="/">Workspace</Link><ChevronRight size={13}/><strong>{heading}</strong>
         </div>
         <div className="top-actions" ref={popRef}>
-          <button className="global-search" onClick={()=>setSearch(true)} aria-label="Global search"><Search size={16}/><span>Search anything...</span><kbd><Command size={11}/> K</kbd></button>
+          <button className="global-search" onClick={()=>setSearch(true)} aria-keyshortcuts="Control+k Meta+k"><Search size={16}/><span className={compact?"sr-only":undefined}>Global search</span><kbd aria-hidden="true"><Command size={11}/> K</kbd></button>
           <button className="icon-box notification-trigger" onClick={()=>setPopover(popover==='alerts'?null:'alerts')} aria-label={unread?'Notifications, '+unread+' unread':'Notifications'} aria-expanded={popover==='alerts'}><Bell size={19}/>{unread>0&&<i/>}</button>
           <span className="top-separator"/>
-          <button className="profile-trigger" aria-expanded={popover==='profile'} aria-label="Account menu" onClick={()=>setPopover(popover==='profile'?null:'profile')}><Avatar name={user.name} photo={user.photo}/><ChevronDown size={14}/></button>
+          <button className="profile-trigger" aria-expanded={popover==='profile'} onClick={()=>setPopover(popover==='profile'?null:'profile')}><span className="sr-only">Account menu </span><Avatar name={user.name} photo={user.photo}/><span className="top-account"><strong>{user.name}</strong><small>{roleNames[user.role]}</small></span><ChevronDown size={14}/></button>
           {popover==='alerts'&&<div className="popover notifications"><div className="popover-head"><strong>Notifications</strong>{unread>0&&<span>{unread} unread</span>}</div>
             <div className="notice-filters">{['All','Announcements','Assignments','Schedule'].map(filter=><Button key={filter} size="small" variant={noticeFilter===filter?'primary':'ghost'} aria-pressed={noticeFilter===filter} onClick={()=>setNoticeFilter(filter)}>{filter}</Button>)}</div>
             <div className="notification-feed">{notifications.error?<Failure error={notifications.error}/>:groups.size?[...groups].sort(([a],[b])=>b.localeCompare(a)).map(([day,rows])=><section key={day}>
@@ -150,7 +165,7 @@ export function Layout(){
         </div>
       </header>
       <main id="main" className="main-content">
-        <AnimatePresence initial={false} mode="wait"><motion.div className="page" key={location.pathname} initial={reduce?false:{opacity:0,y:7}} animate={{opacity:1,y:0}} exit={reduce?undefined:{opacity:0}} transition={{duration:reduce?0:.18}}>{outlet}</motion.div></AnimatePresence>
+        <AnimatePresence initial={false} mode="wait"><motion.div className="page" data-screen={location.pathname.slice(1)} data-role={user.role} key={location.pathname} initial={reduce?false:{opacity:0,y:7}} animate={{opacity:1,y:0}} exit={reduce?undefined:{opacity:0}} transition={{duration:reduce?0:.18}}>{outlet}</motion.div></AnimatePresence>
       </main>
     </div>
     <nav className="mobile-bottom-nav" aria-label="Mobile shortcuts" inert={compact&&mobile}>

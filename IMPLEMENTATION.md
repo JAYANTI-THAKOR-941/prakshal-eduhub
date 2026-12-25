@@ -22,7 +22,7 @@
 
 | Area | Coverage |
 | --- | --- |
-| Emerald Aurora | Responsive role-specific dashboards, floating navigation and mobile shortcuts, grouped notifications, course photography, academic directories, details drawers, calendars, lecture timeline, assessment focus view and certificate gallery |
+| Swiss minimalism | Responsive role-specific dashboards, collapsible navigation and mobile shortcuts, grouped notifications, course photography, academic directories, details drawers, calendars, lecture timeline, assessment focus view and certificate gallery |
 | Sessions and authorization | Six roles, branch selection for super administrators, cookie-based JWT and rotating refresh tokens, session revocation, activity audits, optional registration and email password recovery |
 | Administration | Student and faculty import previews with duplicate detection and email opt-in, account directories, enrollment, transfers, bulk enrollment, and batch seat limits |
 | Academic operations | Curriculum subjects, assessments and revision history, Markdown materials, classroom timetable, lecture logs, chapter hours, faculty attendance, day/week/month attendance register, audited corrections, holidays and cancellations, spreadsheet imports, XLSX/PDF reports |

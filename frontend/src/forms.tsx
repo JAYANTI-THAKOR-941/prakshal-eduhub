@@ -56,7 +56,7 @@ function FieldInput({field,value,set,values,editing}:{field:Field;value:any;set:
   }else{
     control=<input {...props} type={field.type==='datetime'?'datetime-local':field.type||'text'} value={value} min={field.type==='number'?field.min??0:undefined} max={field.max} step={field.type==='number'?(field.clearable?1:'any'):undefined} minLength={field.type==='password'?12:undefined} autoComplete={field.type==='password'?'new-password':undefined} onChange={event=>set(event.target.value)}/>
   }
-  return <label className={field.type==='textarea'||field.type==='lines'?'form-field form-wide':'form-field'} htmlFor={props.id}><span>{field.label}</span>{control}{field.hint&&<small>{field.hint}</small>}{options.error&&<small className="text-danger">Options could not load.</small>}</label>
+  return <label className={field.type==='textarea'||field.type==='lines'?'form-field form-wide':'form-field'} htmlFor={props.id}><span>{field.label}{required&&<span className="required-star" aria-hidden> *</span>}</span>{control}{field.hint&&<small>{field.hint}</small>}{options.error&&<small className="text-danger">Options could not load.</small>}</label>
 }
 export function DataForm({fields,row,onSubmit,onCancel,label='Save changes',children}:{fields:Field[];row?:Row;onSubmit:(data:Record<string,unknown>)=>Promise<unknown>;onCancel?:()=>void;label?:string;children?:ReactNode}){
   const [values,setValues]=useState(()=>initialValues(fields,row))

@@ -1,20 +1,24 @@
-import '@fontsource-variable/dm-sans/wght.css'
-import '@fontsource-variable/bricolage-grotesque/wght.css'
+import '@fontsource-variable/inter/wght.css'
+import '@fontsource-variable/space-grotesk/wght.css'
 import '@fontsource-variable/jetbrains-mono/wght.css'
 import './styles.css'
 import './pages.css'
-import './aurora.css'
+import './workspace.css'
+import './identity.css'
+import './academic.css'
+import { Brand,Poster } from './identity'
+import { MotionConfig,motion,useReducedMotion } from 'framer-motion'
 import { createRoot } from 'react-dom/client'
 import { Component,Suspense,lazy,useEffect,useState,type FormEvent,type ReactNode } from 'react'
 import { BrowserRouter,Link,Navigate,Route,Routes,useLocation,useSearchParams } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { ArrowRight,GraduationCap,ShieldCheck } from 'lucide-react'
+import { ArrowRight,GraduationCap,ShieldCheck,Eye,EyeOff,LockKeyhole,Mail,MapPin,UserRound,CircleHelp } from 'lucide-react'
 import { Toaster,toast } from 'sonner'
 import { api,admin,canAdmit,ApiError,queryClient,type Role,type User } from './api'
 import { SessionContext } from './session'
 import { Layout } from './layout'
 import { entries } from './nav'
-import { Button,Busy,Empty,Failure,Skeleton } from './ui'
+import { Button,Busy,Empty,Failure,Modal,Skeleton } from './ui'
 
 const Dashboard=lazy(()=>import('./dashboard').then(module=>({default:module.Dashboard})))
 const Records=lazy(()=>import('./records').then(module=>({default:module.Records})))
@@ -38,6 +42,11 @@ function Login({mode,config,onLogin}:{mode:AuthPage;config?:Config;onLogin:(user
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState<unknown>()
   const [confirmed,setConfirmed]=useState(false)
+  const [visible,setVisible]=useState(false)
+  const [help,setHelp]=useState(false)
+  const [email]=useState(()=>mode==='login'?localStorage.getItem('eduhub-email')||'':'')
+  const [remember,setRemember]=useState(Boolean(email))
+  const reduced=useReducedMotion()
   const submit=async(event:FormEvent<HTMLFormElement>)=>{
     event.preventDefault()
     setBusy(true);setError(undefined)
@@ -46,30 +55,49 @@ function Login({mode,config,onLogin}:{mode:AuthPage;config?:Config;onLogin:(user
     try{
       const result=await api<User>('/auth/'+mode,'POST',values)
       if(mode==='forgot'||mode==='reset')setConfirmed(true)
-      else await onLogin(result)
+      else {
+        if(mode==='login'&&remember)localStorage.setItem('eduhub-email',String(values.email))
+        await onLogin(result)
+      }
     }catch(err){setError(err)}finally{setBusy(false)}
   }
   const openDemo=async()=>{
     setBusy(true);setError(undefined)
     try{await onLogin(await api('/auth/demo','POST',{role:'branchAdmin'}))}catch(err){setError(err)}finally{setBusy(false)}
   }
-  const titles={login:'Welcome to EduHub',register:'Create your account',forgot:'Recover your account',reset:'Set a new password'}
+  const titles={login:'Welcome back',register:'Create your account',forgot:'Recover your account',reset:'Set a new password'}
   return <div className="login-shell">
-    <div className="login-visual"><div><h2>Prakshal IT Academy</h2><p>Gandhinagar campus</p></div></div>
-    <main className="login-main"><div className="login-card">
-      <img className="official-logo" src={import.meta.env.VITE_BRAND_LOGO||'/prakshal-logo.png'} alt="Prakshal IT Academy"/>
-      <h1>{titles[mode]}</h1><p>{mode==='login'?'Sign in to access your campus workspace.':mode==='register'?'Register as a student. Your branch will confirm your course enrollment.':mode==='forgot'?'Enter the email address on your account.':'Choose a password for your EduHub account.'}</p>
-      {confirmed?<div className="stacked"><p>{mode==='forgot'?'If the account exists, a link was sent to your email.':'Your password has been updated.'}</p><Button asChild><Link to="/login">Return to sign in</Link></Button></div>:<form className="stacked" onSubmit={submit}>
-        {mode==='register'&&<label>Full name<input name="name" autoComplete="name" required/></label>}
-        {mode!=='reset'&&<label>Email address<input name="email" autoComplete="email" type="email" required placeholder="you@example.com"/></label>}
-        {mode!=='forgot'&&<label>Password<input name="password" autoComplete={mode==='login'?'current-password':'new-password'} type="password" minLength={mode==='login'?undefined:12} required/></label>}
-        {mode==='login'&&config?.email&&<Link className="plain-link" to="/forgot-password">Forgot password?</Link>}
-        {error!==undefined&&<Failure error={error}/>}
-        <Button disabled={busy}>{busy?<Busy/>:null}{mode==='login'?'Sign in':mode==='register'?'Create account':mode==='forgot'?'Send recovery link':'Update password'} <ArrowRight size={16}/></Button>
-      </form>}
-      <div className="login-links">{mode==='login'?config?.registration&&<Link to="/register">Create a student account</Link>:!confirmed&&<Link to="/login">Back to sign in</Link>}
-      {mode==='login'&&config?.demo&&<Button variant="outline" disabled={busy} onClick={openDemo}>Enter demo workspace</Button>}</div>
-    </div></main>
+    <main className="login-main">
+      <Brand/>
+      <motion.div className="login-card" initial={reduced?false:{opacity:0,y:10}} animate={{opacity:1,y:0}} transition={{duration:.32}}>
+        <h1>{titles[mode]}<span>.</span></h1>
+        <p>{mode==='login'?'Sign in to your Prakshal EduHub account.':mode==='register'?'Register as a student. Your branch will confirm your course enrollment.':mode==='forgot'?'Enter the email address on your account.':'Choose a password for your EduHub account.'}</p>
+        {confirmed?<div className="stacked"><p role="status">{mode==='forgot'?'If the account exists, a link was sent to your email.':'Your password has been updated.'}</p><Button asChild><Link to="/login">Return to sign in</Link></Button></div>:<form className="stacked" onSubmit={submit}>
+          {mode==='register'&&<label>Full name<span className="field-with-icon"><UserRound size={18}/><input name="name" autoComplete="name" required/></span></label>}
+          {mode!=='reset'&&<label>Email address<span className="field-with-icon"><Mail size={18}/><input name="email" autoComplete="email" type="email" required defaultValue={email} placeholder="you@example.com"/></span></label>}
+          {mode!=='forgot'&&<div className="password-field"><label htmlFor="password">Password</label>
+            <div className="field-with-icon"><LockKeyhole size={18}/><input id="password" name="password" autoComplete={mode==='login'?'current-password':'new-password'} type={visible?'text':'password'} required placeholder={mode==='login'?'Enter your password':'At least 12 characters'} minLength={mode==='login'?undefined:12}/>
+            <button type="button" aria-label={visible?'Hide password':'Show password'} onClick={()=>setVisible(!visible)}>{visible?<EyeOff size={18}/>:<Eye size={18}/>}</button></div></div>}
+          {mode==='login'&&<div className="login-options">
+            <label><input type="checkbox" checked={remember} onChange={e=>{
+              setRemember(e.target.checked)
+              if(!e.target.checked)localStorage.removeItem('eduhub-email')
+            }}/>Remember email</label>
+            {config?.email?<Link className="plain-link" to="/forgot-password">Forgot password?</Link>:<button type="button" className="plain-link" onClick={()=>setHelp(true)}>Need help?</button>}
+          </div>}
+          {error!==undefined&&<Failure error={error}/>}
+          <Button disabled={busy}>{busy&&<Busy/>}{mode==='login'?'Sign in':mode==='register'?'Create account':mode==='forgot'?'Send recovery link':'Update password'} <ArrowRight size={19}/></Button>
+        </form>}
+        <div className="login-links">{mode==='login'?config?.registration&&<Link to="/register">Create a student account</Link>:!confirmed&&<Link to="/login">Back to sign in</Link>}
+        {mode==='login'&&config?.demo&&<Button variant="outline" disabled={busy} onClick={openDemo}>Enter demo workspace</Button>}</div>
+      </motion.div>
+      <footer><span>© {new Date().getFullYear()} Prakshal IT Academy</span><span><MapPin size={14}/>Gandhinagar</span></footer>
+    </main>
+    <Poster login/>
+    <Modal open={help} title="Sign-in help" onClose={()=>setHelp(false)}>
+      <div className="dialog-body stacked"><CircleHelp color="var(--primary)"/><p>Use the email address and password provided by your campus. If you forgot your password or need an account, contact your branch administrator.</p>
+        <Button onClick={()=>setHelp(false)}>Back to sign in</Button></div>
+    </Modal>
   </div>
 }
 function Verify(){
@@ -152,5 +180,5 @@ function App(){
     </Suspense>
   </SessionContext.Provider>
 }
-createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><BrowserRouter><WorkspaceBoundary><App/></WorkspaceBoundary><Toaster className="lms-toaster" position="bottom-right" richColors closeButton/></BrowserRouter></QueryClientProvider>)
+createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><BrowserRouter><MotionConfig reducedMotion="user"><WorkspaceBoundary><App/></WorkspaceBoundary></MotionConfig><Toaster className="lms-toaster" position="bottom-right" richColors closeButton/></BrowserRouter></QueryClientProvider>)
 

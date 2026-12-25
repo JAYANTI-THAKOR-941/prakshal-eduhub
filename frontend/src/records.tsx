@@ -10,10 +10,12 @@ import { DataForm } from './forms'
 import { resources,type Column,type Resource } from './record-config'
 import { RecordWorkflow } from './workflows'
 import { AccountImport } from './account-import'
-import { AssignmentBoard,BatchTimeline,CertificateGallery,CourseCatalog,CourseOverview,DirectoryCards,FeeSummary,InternshipPrograms,LectureTimeline } from './record-views'
+import { CourseOverview,DirectoryCards,FeeSummary } from './record-views'
+import { resourceViews } from './resource-layouts'
 
 export function cell(row:Row,col:Column){
   const value=row[col.key]
+  if(col.key==='code'&&value)return <code>{value}</code>
   if(col.format==='person')return <span className="identity-cell"><Avatar name={value||'Unknown'} photo={row.photo} tone={String(value).length}/><span><strong>{value}</strong><small>{row.code}</small></span></span>
   if(col.format==='badge')return <Badge>{typeof value==='boolean'?(value?'active':'inactive'):value||'—'}</Badge>
   if(col.format==='date')return shortDate(value)
@@ -92,8 +94,9 @@ export function Records({kind,header=true,showTitle=true,extra,filters={}}:{kind
   useEffect(()=>{const timeout=setTimeout(()=>setDebounced(term.trim()),220);return()=>clearTimeout(timeout)},[term])
   const set=(values:Record<string,string>)=>setParams({...filters,...values})
   const directory=header&&['students','faculty'].includes(kind)
-  const featured=header&&['courses','batches','lectures','assignments','certificates','internships'].includes(kind)
-  const alternate=featured||(directory&&view==='grid')
+  const tableColumns=kind==='students'?config.columns.filter(col=>col.key!=='code'):config.columns
+  const View=header?resourceViews[kind]:undefined
+  const alternate=View||(directory&&view==='grid')
   const sortable=header&&['students','faculty','courses','batches','lectures','timetable','assignments','fees','certificates'].includes(kind)
   const courseChoices=useQuery({queryKey:['record-course-options'],queryFn:()=>api<Page>('/records/courses?limit=100'),enabled:header&&['courses','students'].includes(kind)})
   const batchChoices=useQuery({queryKey:['record-batch-options',filters.course],queryFn:()=>api<Page>('/records/batches?'+searchParams({limit:100,course:filters.course})),enabled:header&&kind==='students'})
@@ -109,8 +112,17 @@ export function Records({kind,header=true,showTitle=true,extra,filters={}}:{kind
   const open=(row:Row)=>set({id:row._id})
   const categories=[...new Set(courseChoices.data?.items.map(row=>row.category as string).filter(Boolean))].sort()
   const fields=config.fields.filter(field=>!(editing&&field.key==='role')).filter(field=>user.role!=='faculty'||field.key!=='active').map(field=>field.key==='role'&&user.role!=='superAdmin'?{...field,choices:field.choices?.filter(choice=>choice!=='branchAdmin')}:field)
+  const learnerCopy:Record<string,string>={
+    courses:'Explore your enrolled courses and open your learning materials.',batches:'Check your class timings, rooms and instructors.',
+    assignments:'Track your deadlines, submit work and read feedback.',lectures:'Revisit topics and practical work covered in class.',
+    exams:'Check availability, take assessments and review published results.',fees:'Review your installments, payments and receipts.',
+    internships:'Record your daily work and track hours approved by your mentor.',certificates:'View, download and verify your certificates.',
+    competitions:'Explore upcoming events and follow your results.',announcements:'Read updates from your campus and your batch.',
+    timetable:'Find your scheduled classes and rooms.',placements:'Follow the progress of your applications and interviews.'
+  }
+  const description=user.role==='student'?learnerCopy[kind]||config.description:config.description
   return <>
-    {header&&showTitle&&<PageTitle title={kind==='courses'&&user.role==='student'?'My courses':config.title} description={config.description}>
+    {header&&showTitle&&<PageTitle title={kind==='courses'&&user.role==='student'?'My courses':config.title} description={description}>
       {write&&['students','faculty'].includes(kind)&&<Button variant="outline" size="small" onClick={()=>setImportOpen(true)}><FileUp size={16}/> Import</Button>}
       {kind==='students'&&canAdmit(user.role)&&<Button variant="outline" size="small" onClick={()=>download('/reports/students?format=xlsx','students.xlsx').catch(err=>toast.error(err.message))}><ArrowDownToLine size={16}/> Export</Button>}
       {kind==='batches'&&canAdmit(user.role)&&<Button asChild variant="outline"><Link to="/enrollments">Enrollments</Link></Button>}
@@ -149,12 +161,10 @@ export function Records({kind,header=true,showTitle=true,extra,filters={}}:{kind
         </div>
       </div>
       {q.isLoading?<Skeleton/>:q.error?<Failure error={q.error} retry={q.refetch}/>:q.data?.items.length?alternate?
-        kind==='courses'?<CourseCatalog rows={q.data.items} open={open}/>:kind==='batches'?<BatchTimeline rows={q.data.items} open={open}/>:
-        kind==='lectures'?<LectureTimeline rows={q.data.items} open={open}/>:kind==='assignments'?<AssignmentBoard rows={q.data.items} open={open}/>:
-        kind==='certificates'?<CertificateGallery rows={q.data.items} open={open}/>:kind==='internships'?<InternshipPrograms rows={q.data.items} open={open}/>:
+        View?<View rows={q.data.items} open={open}/>:
         <DirectoryCards rows={q.data.items} open={open} faculty={kind==='faculty'}/>
         :compact?<MobileRecordList rows={q.data.items} columns={config.columns} open={header?open:undefined}/>
-        :<div className="table-wrap" tabIndex={0} aria-label={config.title+' table'}><table><thead><tr>{config.columns.map(col=><th key={col.key} scope="col">{col.label}</th>)}{header&&<th scope="col"><span className="sr-only">Actions</span></th>}</tr></thead><tbody>{q.data.items.map(row=><tr key={row._id}>{config.columns.map((col,index)=><td key={col.key}>{index===0&&header?<button className="cell-button" onClick={()=>open(row)}>{cell(row,col)}</button>:cell(row,col)}</td>)}{header&&<td><Button variant="ghost" size="icon" aria-label={'Open '+(row.name||row.title||config.single)} onClick={()=>open(row)}><MoreHorizontal size={19}/></Button></td>}</tr>)}</tbody></table></div>:<Empty title={debounced?'No matching records':'No '+config.title.toLowerCase()+' in this view'}/>}
+        :<div className="table-wrap" tabIndex={0} aria-label={config.title+' table'}><table><thead><tr>{tableColumns.map(col=><th key={col.key} scope="col">{col.label}</th>)}{header&&<th scope="col"><span className="sr-only">Actions</span></th>}</tr></thead><tbody>{q.data.items.map(row=><tr key={row._id}>{tableColumns.map((col,index)=><td key={col.key}>{index===0&&header?<button className="cell-button" onClick={()=>open(row)}>{cell(row,col)}</button>:cell(row,col)}</td>)}{header&&<td><Button variant="ghost" size="icon" aria-label={'Open '+(row.name||row.title||config.single)} onClick={()=>open(row)}><MoreHorizontal size={19}/></Button></td>}</tr>)}</tbody></table></div>:<Empty title={debounced?'No matching records':'No '+config.title.toLowerCase()+' in this view'}/>}
       {q.data&&<Pager page={page} total={q.data.total} limit={q.data.limit} onPage={setPage}/>}
     </section>
     <Modal title={readable(config.single)} open={Boolean(selected)} onClose={()=>set({})} wide drawer={['students','faculty','courses','batches','lectures','fees','assignments','certificates','internships'].includes(kind)}>{selected&&<Details id={selected} kind={kind} config={config} onEdit={()=>set({edit:selected})}/>}</Modal>
